@@ -607,7 +607,7 @@ def main() -> None:
             st.markdown(f"#### Worksheet — {test.name}")
             protein_titrant = (
                 str(prior_inputs.get("titrant") or PROTEIN_TITRANT_NAOH)
-                if choice == "bn_protein"
+                if choice == "protein"
                 else ""
             )
             draft_inputs = dict(prior_inputs)
@@ -630,7 +630,7 @@ def main() -> None:
                     continue
                 if field.key == "moisture_pct":
                     continue
-                if choice == "bn_protein" and field.key in ("n_naoh", "n_hcl"):
+                if choice == "protein" and field.key in ("n_naoh", "n_hcl"):
                     active_key = protein_normality_key(protein_titrant_from({"titrant": protein_titrant}))
                     if field.key != active_key:
                         continue
@@ -649,7 +649,7 @@ def main() -> None:
                     inputs[field.key] = st.selectbox(
                         label, field.choices, index=idx, key=f"in_{choice}_{field.key}"
                     )
-                    if choice == "bn_protein" and field.key == "titrant":
+                    if choice == "protein" and field.key == "titrant":
                         protein_titrant = str(inputs[field.key])
                 elif field.field_type == "text":
                     inputs[field.key] = st.text_area(

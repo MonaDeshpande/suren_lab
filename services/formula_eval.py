@@ -56,7 +56,7 @@ def moisture_for_dry_basis(
     moisture_input_key: Optional[str] = None,
 ) -> float:
     """Resolve moisture % from prior results or optional worksheet input."""
-    for key in ("moisture", "bn_moisture"):
+    for key in ("moisture", "moisture"):
         val = ctx.get(key)
         if val is not None:
             return float(val)

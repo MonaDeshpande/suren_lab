@@ -52,13 +52,10 @@ from services.protocols.test_catalog import (
     CATEGORY_FOOD,
     CATEGORY_MICRO,
     CATEGORY_WATER,
-    PROTOCOL_FAMILY_JAGGERY,
     TEST_CATALOG,
     catalog_keys_for_category,
     get_test,
     normalize_category,
-    protocol_family_for_key,
-    uses_nutrition_template,
 )
 from services.test_packages import (
     is_fssai_package_type,
@@ -263,31 +260,36 @@ def _remark_paragraph(text: str, style: ParagraphStyle) -> Paragraph:
     return Paragraph(html.replace("\n", "<br/>"), style)
 
 
-def _uses_nutrition_report(sample: SampleRecord) -> bool:
-    """
-    Basic Nutrition report template when package group is Basic or Detailed Nutrition.
+# Nutrition-only catalog keys (excluded from FSSAI final report rows when package is FSSAI).
+NUTRITION_ONLY_REPORT_KEYS = frozenset(
+    {
+        "total_ash_wet",
+        "total_fat",
+        "protein",
+        "carbohydrate",
+        "calories",
+        "crude_fibre",
+        "added_sugar",
+        "total_sugar",
+    }
+)
 
-    Falls back to legacy bn_* key detection when package_type is missing on old rows.
-    """
+
+def _uses_nutrition_report(sample: SampleRecord) -> bool:
+    """Remark/spec header style for Basic or Detailed Nutrition package groups."""
     ptype = normalize_package_type(getattr(sample, "package_type", None) or "")
-    if ptype:
-        return is_nutrition_package_type(ptype)
-    return uses_nutrition_template(sample.selected_test_keys())
+    return is_nutrition_package_type(ptype) if ptype else False
 
 
 def _filter_fssai_report_keys(
     chem_keys: list[str],
     sample: SampleRecord,
 ) -> list[str]:
-    """On FSSAI packages, exclude stray Basic Nutrition catalog keys from the report."""
+    """On FSSAI packages, exclude nutrition-panel keys from the report."""
     ptype = normalize_package_type(getattr(sample, "package_type", None) or "")
     if not is_fssai_package_type(ptype):
         return chem_keys
-    return [
-        key
-        for key in chem_keys
-        if protocol_family_for_key(key) == PROTOCOL_FAMILY_JAGGERY
-    ]
+    return [key for key in chem_keys if key not in NUTRITION_ONLY_REPORT_KEYS]
 
 
 def _report_keys(
@@ -403,7 +405,7 @@ def build_test_report_data(
             if saved.unit and saved.unit not in result_val:
                 result_val = f"{result_val} {saved.unit}".strip()
         method = (saved.method if saved and saved.method else lab_test.method) or ""
-        if is_water or key.startswith("bn_"):
+        if is_water or key not in FSSAI_SPECS:
             spec = ""
         else:
             spec = FSSAI_SPECS.get(key, "")

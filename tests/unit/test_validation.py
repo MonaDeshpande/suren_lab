@@ -193,21 +193,23 @@ class TestValidateRequest:
         errors = validate_request(data)
         assert any("parameters" in e.lower() for e in errors)
 
-    def test_missing_package_blocks_save(self):
+    def test_food_requires_at_least_one_catalog_test(self):
         data = _valid_request(
             samples=[
                 SampleRow(
                     sr_no=1,
-                    sample_name="MissingPackage",
+                    sample_name="Jaggery",
                     parameters="FSSAI",
                     package_type="fssai",
                     test_keys=[],
+                    tests_with_logo=[],
+                    tests_without_logo=[],
                     assigned_analyst_id=_VALID_ANALYST_ID,
                 )
             ]
         )
         errors = validate_request(data)
-        assert any("no active test package" in e.lower() for e in errors)
+        assert any("at least one food catalog" in e.lower() for e in errors)
 
     def test_water_category_with_bundle_ok(self):
         from services.protocols.test_catalog import (
@@ -370,8 +372,8 @@ class TestValidateRequest:
                     sr_no=1,
                     sample_name="Mixed",
                     parameters="FSSAI",
-                    test_keys=["moisture", "bn_protein"],
-                    tests_with_logo=["moisture", "bn_protein"],
+                    test_keys=["added_color", "total_fat"],
+                    tests_with_logo=["added_color", "total_fat"],
                     sample_code="SLS-260717-0104",
                     assigned_analyst_id=_VALID_ANALYST_ID,
                     protocol_no="P-001",
@@ -395,7 +397,7 @@ class TestValidateRequest:
                     sample_name="Jaggery",
                     parameters="Basic Nutrition",
                     test_keys=[],
-                    tests_with_logo=["moisture", "bn_protein"],
+                    tests_with_logo=["added_color", "total_fat"],
                     tests_without_logo=[],
                     sample_code="SLS-260717-0105",
                     assigned_analyst_id=_VALID_ANALYST_ID,

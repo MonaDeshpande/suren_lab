@@ -209,7 +209,7 @@ def test_ctr_preview_food_multi_sample_from_memory(preview_output_dir):
                 batch_code="H-02",
                 quantity="250 g",
                 parameters="Basic Nutrition",
-                test_keys=["bn_protein", "bn_total_fat"],
+                test_keys=["protein", "total_fat"],
                 package_type="nutrition_only",
                 **sample_verification_kwargs(verify_lab_code="LAB/CTR/26/001"),
             ),

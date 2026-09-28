@@ -27,8 +27,6 @@ from services.custom_formulas import (
 )
 from services.protocols.test_catalog import (
     CATEGORY_FOOD,
-    PROTOCOL_FAMILY_JAGGERY,
-    PROTOCOL_FAMILY_NUTRITION,
 )
 from services.sample_categories import all_sample_categories, category_select_options
 from services.test_packages import PACKAGE_TYPE_LABELS, LABEL_TO_PACKAGE_TYPE
@@ -292,19 +290,6 @@ def _render_create_tab(actor) -> None:
         help="Use input field keys as variables. Operators: +, -, *, /, parentheses.",
     )
 
-    if category == CATEGORY_FOOD:
-        fam_label = st.selectbox(
-            "Protocol family",
-            options=["Jaggery", "Basic Nutrition"],
-            key="cf_new_family",
-        )
-        protocol_family = (
-            PROTOCOL_FAMILY_NUTRITION if fam_label == "Basic Nutrition" else PROTOCOL_FAMILY_JAGGERY
-        )
-    else:
-        protocol_family = PROTOCOL_FAMILY_JAGGERY
-
-    use_dry = st.checkbox(
         "Apply dry-basis conversion (result × 100 / (100 − moisture))",
         key="cf_new_dry",
     )
@@ -313,7 +298,7 @@ def _render_create_tab(actor) -> None:
         moisture_key = st.text_input(
             "Moisture input field key (optional)",
             key="cf_new_moisture_key",
-            help="Leave blank to use saved moisture / bn_moisture or moisture_pct during validation.",
+            help="Leave blank to use saved moisture or moisture_pct during validation.",
         )
 
     if "cf_new_field_count" not in st.session_state:
@@ -336,7 +321,6 @@ def _render_create_tab(actor) -> None:
                 inputs,
                 use_dry_basis=use_dry,
                 moisture_input_key=moisture_key or None,
-                protocol_family=protocol_family,
                 actor=actor,
             )
             st.session_state["cf_draft_formula_id"] = rec.id
@@ -445,17 +429,6 @@ def _render_edit_form(rec: CustomFormula, actor, *, require_reason: bool = True)
         value=rec.moisture_input_key or "",
         key=f"cf_edit_moisture_key_{rec.id}",
     )
-    fam_options = ["Jaggery", "Basic Nutrition"]
-    fam_index = 1 if rec.protocol_family == PROTOCOL_FAMILY_NUTRITION else 0
-    fam_label = st.selectbox(
-        "Protocol family",
-        options=fam_options,
-        index=fam_index,
-        key=f"cf_edit_family_{rec.id}",
-    )
-    protocol_family = (
-        PROTOCOL_FAMILY_NUTRITION if fam_label == "Basic Nutrition" else PROTOCOL_FAMILY_JAGGERY
-    )
 
     rows = [{"field_key": i.field_key, "label": i.label, "unit": i.unit} for i in rec.inputs]
     count_key = f"cf_edit_field_count_{rec.id}"
@@ -481,7 +454,6 @@ def _render_edit_form(rec: CustomFormula, actor, *, require_reason: bool = True)
                 edit_reason,
                 use_dry_basis=use_dry,
                 moisture_input_key=moisture_key or None,
-                protocol_family=protocol_family,
                 actor=actor,
             )
             st.success("Formula updated. Validation trials were reset if the definition changed.")

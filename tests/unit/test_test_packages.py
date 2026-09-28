@@ -97,13 +97,13 @@ def test_validate_package_test_sets_disjoint():
 
         ["moisture", "total_ash"],
 
-        ["bn_protein"],
+        ["protein"],
 
     )
 
     assert wl == ["moisture", "total_ash"]
 
-    assert nwl == ["bn_protein"]
+    assert nwl == ["protein"]
 
 
 
@@ -143,7 +143,7 @@ def test_diff_package_versions_added_removed_unchanged():
 
         "version_no": 2,
 
-        "test_keys": ["moisture", "bn_protein"],
+        "test_keys": ["moisture", "protein"],
 
     }
 
@@ -157,7 +157,7 @@ def test_diff_package_versions_added_removed_unchanged():
 
     assert by_key["sulphur_dioxide"] == "removed"
 
-    assert by_key["bn_protein"] == "added"
+    assert by_key["protein"] == "added"
 
 
 
@@ -271,10 +271,10 @@ def test_create_package_from_source_copies_tests(
     mock_create_package,
     mock_log,
 ):
-    source = _mock_package(5, "Haldi", wl=["moisture"], nwl=["bn_protein"])
+    source = _mock_package(5, "Haldi", wl=["moisture"], nwl=["protein"])
     mock_get_package.return_value = source
     mock_resolve.return_value = None
-    created = _mock_package(10, "Haldi Powder", wl=["moisture"], nwl=["bn_protein"])
+    created = _mock_package(10, "Haldi Powder", wl=["moisture"], nwl=["protein"])
     mock_create_package.return_value = created
 
     result = create_package_from_source("Haldi Powder", 5)
@@ -283,7 +283,7 @@ def test_create_package_from_source_copies_tests(
         "Haldi Powder",
         PACKAGE_TYPE_FSSAI,
         ["moisture"],
-        ["bn_protein"],
+        ["protein"],
         category="food",
         actor=None,
     )
@@ -308,8 +308,8 @@ def test_create_package_from_source_rejects_duplicate_name(
 def test_validate_test_keys_accepts_full_food_catalog_mix():
     from services.protocols.test_catalog import FOOD_TEST_KEYS
 
-    keys = validate_test_keys(["moisture", "bn_protein", "bn_moisture"])
-    assert keys == ["moisture", "bn_protein", "bn_moisture"]
+    keys = validate_test_keys(["moisture", "protein", "moisture"])
+    assert keys == ["moisture", "protein"]
     assert all(k in FOOD_TEST_KEYS for k in keys)
 
 

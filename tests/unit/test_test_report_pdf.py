@@ -136,7 +136,7 @@ def test_fssai_package_uses_jaggery_remark_despite_bn_keys():
     data = build_test_report_data(
         _sample(
             package_type="fssai",
-            tests_json=json.dumps(["moisture", "bn_protein"]),
+            tests_json=json.dumps(["moisture", "protein"]),
         ),
         _header(),
         [_moisture_result()],
@@ -151,7 +151,7 @@ def test_basic_nutrition_package_uses_nutrition_remark():
     data = build_test_report_data(
         _sample(
             package_type="basic_nutrition",
-            tests_json=json.dumps(["bn_moisture", "bn_protein"]),
+            tests_json=json.dumps(["moisture", "protein"]),
         ),
         _header(),
         [],
@@ -163,7 +163,7 @@ def test_basic_nutrition_package_uses_nutrition_remark():
 
 def test_legacy_bn_keys_without_package_type_use_nutrition_remark():
     data = build_test_report_data(
-        _sample(tests_json=json.dumps(["bn_moisture"])),
+        _sample(tests_json=json.dumps(["moisture"])),
         _header(),
         [],
     )

@@ -15,6 +15,7 @@ from services.protocols.test_catalog import (
     CATEGORY_FOOD,
     TEST_CATALOG,
     filter_keys_for_category,
+    food_intake_catalog_keys,
     get_test,
     normalize_category,
     tests_for_category,
@@ -103,7 +104,7 @@ class TestPackage:
 
 @dataclass
 class ResolvedPackage:
-    """Result of resolving a product name + package type at intake."""
+    """Intake resolve: full food catalog options + per-product saved WL/NWL defaults."""
 
     package_id: int
     package_version_no: int
@@ -113,6 +114,10 @@ class ResolvedPackage:
     test_keys_with_logo: list[str]
     test_keys_without_logo: list[str]
     display_label: str
+    catalog_test_keys_with_logo: list[str] = field(default_factory=list)
+    catalog_test_keys_without_logo: list[str] = field(default_factory=list)
+    saved_test_keys_with_logo: list[str] = field(default_factory=list)
+    saved_test_keys_without_logo: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -225,16 +230,14 @@ def validate_test_keys(test_keys: list[str], category: str = CATEGORY_FOOD) -> l
     return keys
 
 
-def validate_package_test_sets(
+def validate_product_memory_test_sets(
     test_keys_with_logo: list[str],
     test_keys_without_logo: list[str],
     category: str = CATEGORY_FOOD,
 ) -> tuple[list[str], list[str]]:
-    """Validate disjoint with-logo / without-logo sets; at least one key total."""
+    """Validate WL/NWL for product memory (empty allowed)."""
     wl = _validate_key_list(test_keys_with_logo, category, allow_empty=True)
     nwl = _validate_key_list(test_keys_without_logo, category, allow_empty=True)
-    if not wl and not nwl:
-        raise ValueError("Select at least one catalog test for the package.")
     overlap = set(wl) & set(nwl)
     if overlap:
         names = [
@@ -244,6 +247,20 @@ def validate_package_test_sets(
             "Tests cannot appear in both with-logo and without-logo sets: "
             + ", ".join(names)
         )
+    return wl, nwl
+
+
+def validate_package_test_sets(
+    test_keys_with_logo: list[str],
+    test_keys_without_logo: list[str],
+    category: str = CATEGORY_FOOD,
+) -> tuple[list[str], list[str]]:
+    """Validate disjoint with-logo / without-logo sets; at least one key total."""
+    wl, nwl = validate_product_memory_test_sets(
+        test_keys_with_logo, test_keys_without_logo, category
+    )
+    if not wl and not nwl:
+        raise ValueError("Select at least one catalog test for the package.")
     return wl, nwl
 
 
@@ -350,16 +367,7 @@ def diff_package_versions(
 
 def package_to_resolved(pkg: TestPackage) -> ResolvedPackage:
     """Build a ResolvedPackage from a loaded TestPackage row."""
-    return ResolvedPackage(
-        package_id=pkg.id,
-        package_version_no=pkg.current_version_no,
-        package_type=pkg.package_type,
-        sample_product_name=pkg.sample_product_name,
-        test_keys=list(pkg.test_keys),
-        test_keys_with_logo=list(pkg.test_keys_with_logo),
-        test_keys_without_logo=list(pkg.test_keys_without_logo),
-        display_label=pkg.display_label,
-    )
+    return _package_to_resolved(pkg)
 
 
 def search_packages(
@@ -461,39 +469,11 @@ def _find_active_package_by_product_name(
     *,
     category: str = CATEGORY_FOOD,
 ) -> Optional[TestPackage]:
-    """Return the single active package for a product name, or None if zero/many."""
-    name = (sample_product_name or "").strip()
-    if not name:
-        return None
-    cat = normalize_category(category)
-    if cat != CATEGORY_FOOD:
-        return None
-
-    sql = """
-        SELECT id, sample_product_name, package_type, category,
-               current_version_no, is_active
-          FROM sample_test_packages
-         WHERE lower(trim(sample_product_name)) = lower(trim(%s))
-           AND category = %s
-           AND is_active = TRUE
-         ORDER BY id DESC
-    """
-    try:
-        with get_db() as conn:
-            with conn.cursor() as cur:
-                cur.execute(sql, (name, cat))
-                rows = cur.fetchall()
-    except Exception:  # noqa: BLE001
-        return None
-
-    if len(rows) != 1:
-        return None
-
-    pkg = _header_to_package(rows[0])
-    wl, nwl = _load_test_sets(pkg.id)
-    pkg.test_keys_with_logo = wl
-    pkg.test_keys_without_logo = nwl
-    return pkg
+    """Return the newest active product-memory row for a product name, or None."""
+    packages = _list_active_packages_by_product_name(
+        sample_product_name, category=category
+    )
+    return packages[0] if packages else None
 
 
 def _list_active_packages_by_product_name(
@@ -611,23 +591,26 @@ def describe_sample_package(
     if not name or not ptype:
         return result
 
-    active = resolve_package_tests(name, ptype, category=category)
+    active_pkg = _find_package_by_name_type(
+        name, ptype, category=category, active_only=True
+    )
     inactive_match = _find_package_by_name_type(
         name, ptype, category=category, active_only=False
     )
 
-    if active:
+    if active_pkg:
+        resolved = _package_to_resolved(active_pkg)
         result.update(
             {
                 "status": "defined",
-                "package_id": active.package_id,
-                "version_no": active.package_version_no,
-                "display_label": active.display_label,
+                "package_id": resolved.package_id,
+                "version_no": resolved.package_version_no,
+                "display_label": resolved.display_label,
                 "is_active": True,
-                "wl_count": len(active.test_keys_with_logo),
-                "nwl_count": len(active.test_keys_without_logo),
-                "test_keys_with_logo": list(active.test_keys_with_logo),
-                "test_keys_without_logo": list(active.test_keys_without_logo),
+                "wl_count": len(active_pkg.test_keys_with_logo),
+                "nwl_count": len(active_pkg.test_keys_without_logo),
+                "test_keys_with_logo": list(active_pkg.test_keys_with_logo),
+                "test_keys_without_logo": list(active_pkg.test_keys_without_logo),
             }
         )
     elif inactive_match and not inactive_match.is_active:
@@ -675,58 +658,127 @@ def resolve_package_tests(
     *,
     category: str = CATEGORY_FOOD,
 ) -> Optional[ResolvedPackage]:
-    """
-    Find an active package by product name (case-insensitive) and package type.
-    """
-    name = (sample_product_name or "").strip()
-    ptype = normalize_package_type(package_type)
-    if not name or not ptype:
-        return None
-    cat = normalize_category(category)
-    if cat != CATEGORY_FOOD:
-        return None
-
-    sql = """
-        SELECT id, sample_product_name, package_type, category,
-               current_version_no, is_active
-          FROM sample_test_packages
-         WHERE lower(trim(sample_product_name)) = lower(trim(%s))
-           AND package_type = %s
-           AND category = %s
-           AND is_active = TRUE
-         LIMIT 1
-    """
-    try:
-        with get_db() as conn:
-            with conn.cursor() as cur:
-                cur.execute(sql, (name, ptype, cat))
-                row = cur.fetchone()
-    except Exception:  # noqa: BLE001
-        return None
-    if not row:
-        return None
-
-    pkg = _header_to_package(row)
-    wl, nwl = _load_test_sets(pkg.id)
-    pkg.test_keys_with_logo = wl
-    pkg.test_keys_without_logo = nwl
-    if not pkg.test_keys:
-        return None
-
-    return _package_to_resolved(pkg)
+    """Resolve product test memory; CTR package type does not filter tests."""
+    _ = package_type
+    return resolve_package_for_product(sample_product_name, category=category)
 
 
 def _package_to_resolved(pkg: TestPackage) -> ResolvedPackage:
-    """Build intake lookup result from a loaded package row."""
+    """Build intake lookup: catalog options + saved WL/NWL for this product."""
+    catalog = food_intake_catalog_keys()
+    saved_wl = list(pkg.test_keys_with_logo)
+    saved_nwl = list(pkg.test_keys_without_logo)
     return ResolvedPackage(
         package_id=pkg.id,
         package_version_no=pkg.current_version_no,
         package_type=pkg.package_type,
         sample_product_name=pkg.sample_product_name,
-        test_keys=list(pkg.test_keys),
-        test_keys_with_logo=list(pkg.test_keys_with_logo),
-        test_keys_without_logo=list(pkg.test_keys_without_logo),
+        test_keys=list(catalog),
+        test_keys_with_logo=list(catalog),
+        test_keys_without_logo=list(catalog),
         display_label=pkg.display_label,
+        catalog_test_keys_with_logo=list(catalog),
+        catalog_test_keys_without_logo=list(catalog),
+        saved_test_keys_with_logo=saved_wl,
+        saved_test_keys_without_logo=saved_nwl,
+    )
+
+
+def _create_product_memory_package(
+    sample_product_name: str,
+    package_type: str,
+    *,
+    category: str = CATEGORY_FOOD,
+    actor=None,
+) -> TestPackage:
+    """Create an empty product-memory profile (tests filled on CTR save)."""
+    name = (sample_product_name or "").strip()
+    ptype = normalize_package_type(package_type) or PACKAGE_TYPE_BASIC_NUTRITION
+    cat = normalize_category(category)
+    wl, nwl = validate_product_memory_test_sets([], [], cat)
+
+    insert_pkg = """
+        INSERT INTO sample_test_packages (
+            sample_product_name, package_type, category, current_version_no, is_active
+        )
+        VALUES (%s, %s, %s, 1, TRUE)
+        RETURNING id, sample_product_name, package_type, category,
+                  current_version_no, is_active
+    """
+    insert_test = """
+        INSERT INTO sample_test_package_tests (
+            package_id, test_key, sort_order, logo_scope
+        )
+        VALUES (%s, %s, %s, %s)
+    """
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(insert_pkg, (name, ptype, cat))
+            row = cur.fetchone()
+            package_id = int(row[0])
+            _insert_package_tests(cur, insert_test, package_id, wl, nwl)
+    pkg = _header_to_package(row)
+    pkg.test_keys_with_logo = wl
+    pkg.test_keys_without_logo = nwl
+    log_from_user(
+        actor,
+        "package.product_memory_create",
+        ENTITY_TABLE,
+        package_id,
+        details=f"{name} (empty defaults)",
+    )
+    return pkg
+
+
+def ensure_food_product_memory(
+    sample_product_name: str,
+    *,
+    category: str = CATEGORY_FOOD,
+    ctr_package_type: Optional[str] = None,
+    actor=None,
+) -> TestPackage:
+    """Load or auto-create the product-memory row for a food product name."""
+    name = (sample_product_name or "").strip()
+    cat = normalize_category(category)
+    if not name or cat != CATEGORY_FOOD:
+        raise ValueError("Food product name is required.")
+    existing = _find_active_package_by_product_name(name, category=cat)
+    if existing is not None:
+        return existing
+    ptype = normalize_package_type(ctr_package_type) or PACKAGE_TYPE_BASIC_NUTRITION
+    return _create_product_memory_package(name, ptype, category=cat, actor=actor)
+
+
+INTAKE_PRODUCT_MEMORY_EDIT_REASON = "Reception intake test selection"
+
+
+def upsert_food_product_defaults(
+    sample_product_name: str,
+    test_keys_with_logo: list[str],
+    test_keys_without_logo: list[str],
+    *,
+    ctr_package_type: Optional[str] = None,
+    actor=None,
+) -> TestPackage:
+    """Persist last WL/NWL selection for a product name (case-insensitive match)."""
+    name = (sample_product_name or "").strip()
+    if not name:
+        raise ValueError("Sample product name is required.")
+    wl, nwl = validate_product_memory_test_sets(
+        test_keys_with_logo, test_keys_without_logo, CATEGORY_FOOD
+    )
+    pkg = ensure_food_product_memory(
+        name, ctr_package_type=ctr_package_type, actor=actor
+    )
+    if wl == pkg.test_keys_with_logo and nwl == pkg.test_keys_without_logo:
+        return pkg
+    return update_package(
+        pkg.id,
+        wl,
+        nwl,
+        INTAKE_PRODUCT_MEMORY_EDIT_REASON,
+        sample_product_name=name,
+        actor=actor,
     )
 
 
@@ -736,10 +788,9 @@ def resolve_package_for_product(
     category: str = CATEGORY_FOOD,
 ) -> Optional[ResolvedPackage]:
     """
-    Find the single active package for a product name at reception intake.
+    Resolve food intake: full catalog + saved defaults for this product name.
 
-    Returns None when no package exists, the package has no tests, or more
-    than one active package matches (legacy duplicate types).
+    Auto-creates an empty product-memory profile when none exists.
     """
     name = (sample_product_name or "").strip()
     if not name:
@@ -747,32 +798,9 @@ def resolve_package_for_product(
     cat = normalize_category(category)
     if cat != CATEGORY_FOOD:
         return None
-
-    sql = """
-        SELECT id, sample_product_name, package_type, category,
-               current_version_no, is_active
-          FROM sample_test_packages
-         WHERE lower(trim(sample_product_name)) = lower(trim(%s))
-           AND category = %s
-           AND is_active = TRUE
-         ORDER BY package_type
-    """
     try:
-        with get_db() as conn:
-            with conn.cursor() as cur:
-                cur.execute(sql, (name, cat))
-                rows = cur.fetchall()
-    except Exception:  # noqa: BLE001
-        return None
-
-    if len(rows) != 1:
-        return None
-
-    pkg = _header_to_package(rows[0])
-    wl, nwl = _load_test_sets(pkg.id)
-    pkg.test_keys_with_logo = wl
-    pkg.test_keys_without_logo = nwl
-    if not pkg.test_keys:
+        pkg = ensure_food_product_memory(name, category=cat)
+    except ValueError:
         return None
     return _package_to_resolved(pkg)
 
@@ -897,81 +925,40 @@ def describe_sample_package_for_product(
     if not name or cat != CATEGORY_FOOD:
         return result
 
+    legacy_dupes = _list_active_packages_by_product_name(name, category=cat)
+    if len(legacy_dupes) > 1:
+        result["active_count"] = len(legacy_dupes)
+        result["duplicate_package_ids"] = [p.id for p in legacy_dupes]
+        result["ambiguous_types"] = [
+            p.package_type_label for p in legacy_dupes
+        ]
+
     active = resolve_package_for_product(name, category=cat)
-    if active:
-        result.update(
-            {
-                "status": "defined",
-                "package_id": active.package_id,
-                "version_no": active.package_version_no,
-                "display_label": active.display_label,
-                "is_active": True,
-                "active_count": 1,
-                "wl_count": len(active.test_keys_with_logo),
-                "nwl_count": len(active.test_keys_without_logo),
-                "test_keys": list(active.test_keys),
-                "test_keys_with_logo": list(active.test_keys_with_logo),
-                "test_keys_without_logo": list(active.test_keys_without_logo),
-            }
-        )
+    if active is None:
+        result["similar_packages"] = find_similar_packages(name, category=cat)
         return result
 
-    sql_active = """
-        SELECT id, sample_product_name, package_type, category,
-               current_version_no, is_active
-          FROM sample_test_packages
-         WHERE lower(trim(sample_product_name)) = lower(trim(%s))
-           AND category = %s
-           AND is_active = TRUE
-    """
-    sql_inactive = """
-        SELECT id, sample_product_name, package_type, category,
-               current_version_no, is_active
-          FROM sample_test_packages
-         WHERE lower(trim(sample_product_name)) = lower(trim(%s))
-           AND category = %s
-           AND is_active = FALSE
-         ORDER BY current_version_no DESC, id DESC
-         LIMIT 1
-    """
-    try:
-        with get_db() as conn:
-            with conn.cursor() as cur:
-                cur.execute(sql_active, (name, cat))
-                active_rows = cur.fetchall()
-                if len(active_rows) > 1:
-                    types = [
-                        PACKAGE_TYPES.get(row[2], row[2]) for row in active_rows
-                    ]
-                    result["status"] = "duplicate"
-                    result["active_count"] = len(active_rows)
-                    result["ambiguous_types"] = types
-                    result["duplicate_package_ids"] = [int(row[0]) for row in active_rows]
-                    return result
-                cur.execute(sql_inactive, (name, cat))
-                inactive_row = cur.fetchone()
-    except Exception:  # noqa: BLE001
-        return result
-
-    if inactive_row:
-        pkg = _header_to_package(inactive_row)
-        wl, nwl = _load_test_sets(pkg.id)
-        result.update(
-            {
-                "status": "inactive",
-                "package_id": pkg.id,
-                "version_no": pkg.current_version_no,
-                "display_label": pkg.display_label,
-                "is_active": False,
-                "wl_count": len(wl),
-                "nwl_count": len(nwl),
-                "test_keys": list(pkg.test_keys),
-                "test_keys_with_logo": wl,
-                "test_keys_without_logo": nwl,
-            }
-        )
-        return result
-
+    saved_wl = list(active.saved_test_keys_with_logo)
+    saved_nwl = list(active.saved_test_keys_without_logo)
+    result.update(
+        {
+            "status": "defined",
+            "package_id": active.package_id,
+            "version_no": active.package_version_no,
+            "display_label": active.display_label,
+            "is_active": True,
+            "active_count": max(1, len(legacy_dupes)),
+            "wl_count": len(saved_wl),
+            "nwl_count": len(saved_nwl),
+            "test_keys": _merge_test_key_lists(saved_wl, saved_nwl),
+            "test_keys_with_logo": saved_wl,
+            "test_keys_without_logo": saved_nwl,
+            "catalog_test_keys_with_logo": list(active.catalog_test_keys_with_logo),
+            "catalog_test_keys_without_logo": list(
+                active.catalog_test_keys_without_logo
+            ),
+        }
+    )
     result["similar_packages"] = find_similar_packages(name, category=cat)
     return result
 

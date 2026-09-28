@@ -82,7 +82,7 @@ def _sample_record(**overrides) -> SampleRecord:
 
         category="food",
 
-        tests_json=json.dumps(["moisture", "total_ash", "bn_protein"]),
+        tests_json=json.dumps(["moisture", "total_ash", "protein"]),
 
         lab_code="LAB/CTR/26/001",
 
@@ -207,13 +207,13 @@ class TestReportFormatHelpers:
 
             tests_with_logo_json="",
 
-            tests_without_logo_json=json.dumps(["bn_protein"]),
+            tests_without_logo_json=json.dumps(["protein"]),
 
         )
 
         assert logo_test_keys(sample) == set()
 
-        assert no_logo_test_keys(sample) == {"bn_protein"}
+        assert no_logo_test_keys(sample) == {"protein"}
 
 
 
@@ -287,7 +287,7 @@ class TestValidateReportFormat:
 
 
         monkeypatch.setattr(
-            "services.requests.resolve_package_tests", _fake_resolve_product
+            "services.requests.resolve_package_for_product", _fake_resolve_product
         )
 
         data = _valid_request()
@@ -335,7 +335,7 @@ class TestValidateReportFormat:
 
 
         monkeypatch.setattr(
-            "services.requests.resolve_package_tests", _fake_resolve_product
+            "services.requests.resolve_package_for_product", _fake_resolve_product
         )
 
         data = _valid_request()

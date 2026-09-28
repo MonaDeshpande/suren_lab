@@ -93,7 +93,7 @@ def preview_test_calculation(
             preview.steps.append(
                 CalculationStep("Moisture used (%)", f"{preview.moisture_used}")
             )
-    elif test_key == "bn_protein":
+    elif test_key == "protein":
         try:
             w = float(inputs["w"])
             titrant = protein_titrant_from(inputs)

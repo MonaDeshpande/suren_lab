@@ -471,13 +471,13 @@ def _micro_analyst_inputs() -> dict[str, dict[str, Any]]:
 
 
 def _nutrition_analyst_inputs() -> dict[str, dict[str, Any]]:
-    keys = [k for k in NUTRITION_TEST_KEYS if k != "bn_ash_insoluble_hcl"]
+    keys = [k for k in NUTRITION_TEST_KEYS if k != "acid_insoluble_ash"]
     inputs: dict[str, dict[str, Any]] = {
         "appearance": {"appearance_obs": "Brown granular powder"},
-        "bn_moisture": {"w1": "10.5", "w2": "10.08", "w": "5.0"},
-        "bn_total_ash": {"w1": "20.0", "w2": "20.09", "w": "5.0"},
-        "bn_total_fat": {"w": "10.0", "w1": "20.0", "w2": "20.25"},
-        "bn_protein": {
+        "moisture": {"w1": "10.5", "w2": "10.08", "w": "5.0"},
+        "total_ash_wet": {"w1": "20.0", "w2": "20.09", "w": "5.0"},
+        "total_fat": {"w": "10.0", "w1": "20.0", "w2": "20.25"},
+        "protein": {
             "titrant": "NaOH",
             "w": "5.0",
             "n_naoh": "1.0",
@@ -485,28 +485,28 @@ def _nutrition_analyst_inputs() -> dict[str, dict[str, Any]]:
             "br_sample": "3.04",
             "n_factor": "6.25",
         },
-        "bn_crude_fibre": {"w": "5.0", "w1": "20.0", "w2": "20.105"},
-        "bn_added_sugar": {"sample_wt": "5.0", "br": "10.0", "sugar_conc": "0.0"},
-        "bn_total_sugar": {"sample_wt": "5.0", "br": "10.0", "sugar_conc": "3.25"},
+        "crude_fibre": {"w": "5.0", "w1": "20.0", "w2": "20.105"},
+        "added_sugar": {"sample_wt": "5.0", "br": "10.0", "sugar_conc": "0.0"},
+        "total_sugar": {"sample_wt": "5.0", "br": "10.0", "sugar_conc": "3.25"},
     }
-    inputs["bn_carbohydrate"] = {}
-    inputs["bn_calories"] = {}
+    inputs["carbohydrate"] = {}
+    inputs["calories"] = {}
     return {k: inputs[k] for k in keys if k in inputs}
 
 
 def _nutrition_input_order() -> list[str]:
-    keys = [k for k in NUTRITION_TEST_KEYS if k != "bn_ash_insoluble_hcl"]
+    keys = [k for k in NUTRITION_TEST_KEYS if k != "acid_insoluble_ash"]
     ordered = [
         "appearance",
-        "bn_moisture",
-        "bn_total_ash",
-        "bn_total_fat",
-        "bn_protein",
-        "bn_crude_fibre",
-        "bn_added_sugar",
-        "bn_total_sugar",
-        "bn_carbohydrate",
-        "bn_calories",
+        "moisture",
+        "total_ash_wet",
+        "total_fat",
+        "protein",
+        "crude_fibre",
+        "added_sugar",
+        "total_sugar",
+        "carbohydrate",
+        "calories",
     ]
     return [k for k in ordered if k in keys]
 
@@ -593,7 +593,7 @@ def build_demo_scenarios(chem_analyst_id: int, micro_analyst_id: int) -> list[E2
     food_lab = "SLS/26/701"
     jaggery_lab = "SLS/26/562"
 
-    nutrition_keys = [k for k in NUTRITION_TEST_KEYS if k != "bn_ash_insoluble_hcl"]
+    nutrition_keys = [k for k in NUTRITION_TEST_KEYS if k != "acid_insoluble_ash"]
     jaggery_logo = ["moisture", "total_ash", "acid_insoluble_ash", "added_color"]
     jaggery_nologo = ["invert_sugar", "reducing_sugar", "sucrose", "sulphated_ash"]
     jaggery_keys = jaggery_logo + jaggery_nologo + ["sulphur_dioxide"]

@@ -42,7 +42,9 @@ from services.protocols.test_catalog import (
     CATEGORY_WATER,
     TEST_CATALOG,
     filter_keys_for_category,
+    food_intake_catalog_keys,
     has_mixed_food_families,
+    get_test,
     normalize_category,
     tests_for_category,
 )
@@ -54,7 +56,7 @@ from services.test_packages import (
     package_type_label,
     parameters_label_to_package_type,
     resolve_package_for_product,
-    resolve_package_tests,
+    upsert_food_product_defaults,
 )
 from services.protocol_store import sync_reception_protocol_header
 from services.test_packages import _merge_test_key_lists
@@ -493,32 +495,55 @@ def _validate_report_format_for_package(
     return errors
 
 
-def _validate_intake_tests_in_package(
+def _validate_intake_tests_in_catalog(
     sr_no: int,
     selected_keys: list[str],
     allowed_keys: list[str],
 ) -> list[str]:
-    """Ensure intake selections are a subset of the resolved package."""
+    """Ensure intake selections are a subset of the food catalog."""
     allowed = set(allowed_keys)
     invalid = [k for k in selected_keys if k not in allowed]
     if not invalid:
         return []
-    names = [TEST_CATALOG[k].name for k in invalid if k in TEST_CATALOG]
+    names: list[str] = []
+    for key in invalid:
+        try:
+            names.append(get_test(key).name)
+        except KeyError:
+            names.append(key)
     return [
-        f"Sample Sr. {sr_no}: invalid test selection outside the package: "
-        f"{', '.join(names) or ', '.join(invalid)}."
+        f"Sample Sr. {sr_no}: invalid test selection outside the food catalog: "
+        f"{', '.join(names)}."
     ]
 
 
-def _resolved_food_package(sample: SampleRow):
-    """Resolve the test package for a Food sample (product name + optional package_type)."""
-    name = (sample.sample_name or "").strip()
-    if not name:
-        return None
-    ptype = normalize_package_type(sample.package_type)
-    if ptype:
-        return resolve_package_tests(name, ptype, category=CATEGORY_FOOD)
-    return resolve_package_for_product(name, category=CATEGORY_FOOD)
+def _sync_food_product_memory_defaults(
+    samples: list[SampleRow],
+    actor,
+) -> None:
+    """Persist last reception WL/NWL per food product name."""
+    for sample in samples:
+        if normalize_category(sample.category) != CATEGORY_FOOD:
+            continue
+        name = (sample.sample_name or "").strip()
+        if not name:
+            continue
+        wl = list(sample.tests_with_logo or [])
+        nwl = list(sample.tests_without_logo or [])
+        if not wl and not nwl:
+            continue
+        try:
+            mem = upsert_food_product_defaults(
+                name,
+                wl,
+                nwl,
+                ctr_package_type=sample.package_type,
+                actor=actor,
+            )
+            sample.package_id = mem.id
+            sample.package_version_no = mem.current_version_no
+        except ValueError:
+            continue
 
 
 def _resolve_sample_tests(
@@ -543,48 +568,33 @@ def _resolve_sample_tests(
         nwl = filter_keys_for_category(list(sample.tests_without_logo or []), cat)
         parameters_display = ctr_parameters_label_for_sample(
             parameters=sample.parameters,
-            package_type=None,
+            package_type=normalize_package_type(sample.package_type),
         )
-
-        resolved = _resolved_food_package(sample)
-        if resolved:
-            keys = _apply_package_report_format_sets(sample, wl, nwl)
-            names = [TEST_CATALOG[k].name for k in keys if k in TEST_CATALOG]
-            tests_to_perform = ", ".join(names) if names else ""
-            pkg_type = normalize_package_type(sample.package_type) or resolved.package_type
-            return (
-                keys,
-                parameters_display,
-                tests_to_perform,
-                resolved.package_id,
-                resolved.package_version_no,
-                pkg_type,
-            )
-
-        keys = filter_keys_for_category(
-            [k for k in (sample.test_keys or []) if k in TEST_CATALOG],
-            cat,
-        )
-        if keys and (wl or nwl):
-            keys = _apply_package_report_format_sets(sample, wl, nwl)
-        if keys:
-            names = [TEST_CATALOG[k].name for k in keys]
-            tests_to_perform = ", ".join(names)
-            return (
-                keys,
-                parameters_display,
-                tests_to_perform,
-                sample.package_id,
-                sample.package_version_no,
-                normalize_package_type(sample.package_type),
-            )
+        keys = _apply_package_report_format_sets(sample, wl, nwl)
+        names: list[str] = []
+        for key in keys:
+            try:
+                names.append(get_test(key).name)
+            except KeyError:
+                if key in TEST_CATALOG:
+                    names.append(TEST_CATALOG[key].name)
+        tests_to_perform = ", ".join(names) if names else ""
+        pkg_type = normalize_package_type(sample.package_type)
+        pkg_id = sample.package_id
+        pkg_ver = sample.package_version_no
+        product_name = (sample.sample_name or "").strip()
+        if product_name:
+            memory = resolve_package_for_product(product_name, category=cat)
+            if memory is not None:
+                pkg_id = memory.package_id
+                pkg_ver = memory.package_version_no
         return (
-            [],
+            keys,
             parameters_display,
-            "",
-            None,
-            None,
-            normalize_package_type(sample.package_type),
+            tests_to_perform,
+            pkg_id,
+            pkg_ver,
+            pkg_type,
         )
 
     keys = filter_keys_for_category(
@@ -797,6 +807,7 @@ def save_test_request(
 
     data.request_id = request_id
     data.samples = saved_samples
+    _sync_food_product_memory_defaults(saved_samples, actor)
     _sync_reception_protocol_headers(saved_samples, actor, data.request_date)
     codes = ", ".join(s.sample_code for s in saved_samples if s.sample_code)
     log_from_user(
@@ -1337,6 +1348,7 @@ def update_test_request(
                     saved_samples.append(sample)
 
     data.samples = saved_samples
+    _sync_food_product_memory_defaults(saved_samples, actor)
     _sync_reception_protocol_headers(saved_samples, actor, data.request_date)
     codes = ", ".join(s.sample_code for s in saved_samples if s.sample_code)
     log_from_user(
@@ -1461,7 +1473,6 @@ def validate_request(data: TestRequestData) -> list[str]:
                 else:
                     from services.test_packages import (
                         CTR_PARAMETER_OPTIONS,
-                        describe_sample_package_for_product,
                         is_other_parameters_label,
                     )
 
@@ -1479,55 +1490,28 @@ def validate_request(data: TestRequestData) -> list[str]:
                             "(FSSAI, Basic Nutrition, Detailed Nutrition, or Other)."
                         )
 
-                    desc = describe_sample_package_for_product(
-                        s.sample_name,
-                        category=category,
+                    wl = filter_keys_for_category(
+                        list(s.tests_with_logo or []), category
                     )
-                    status = desc.get("status")
-                    ptype = normalize_package_type(s.package_type)
-                    if status == "ambiguous" and not ptype:
-                        types = ", ".join(desc.get("ambiguous_types") or [])
-                        errors.append(
-                            f"Sample Sr. {s.sr_no}: multiple test packages exist for "
-                            f"'{s.sample_name.strip()}' ({types}). "
-                            "Select a test package below the sample table."
+                    nwl = filter_keys_for_category(
+                        list(s.tests_without_logo or []), category
+                    )
+                    catalog = food_intake_catalog_keys()
+                    errors.extend(
+                        _validate_intake_tests_in_catalog(
+                            s.sr_no, wl + nwl, catalog
                         )
-                    elif status == "inactive":
+                    )
+                    if not wl and not nwl:
                         errors.append(
-                            f"Sample Sr. {s.sr_no}: test package for "
-                            f"'{s.sample_name.strip()}' exists but is deactivated. "
-                            "Activate it under Test packages."
+                            f"Sample Sr. {s.sr_no}: select at least one food catalog "
+                            "test (with logo and/or without logo)."
                         )
-                    elif status == "not_defined":
-                        errors.append(
-                            f"Sample Sr. {s.sr_no}: no active test package found for "
-                            f"'{s.sample_name.strip()}'. Create it under Test packages first."
+                    errors.extend(
+                        _validate_report_format_for_package(
+                            s.sr_no, s.report_format, wl, nwl
                         )
-                    else:
-                        resolved = _resolved_food_package(s)
-                        if resolved is None and status != "ambiguous":
-                            errors.append(
-                                f"Sample Sr. {s.sr_no}: could not load test package for "
-                                f"'{s.sample_name.strip()}'."
-                            )
-                        elif resolved is not None:
-                            wl = filter_keys_for_category(
-                                list(s.tests_with_logo or []), category
-                            )
-                            nwl = filter_keys_for_category(
-                                list(s.tests_without_logo or []), category
-                            )
-                            allowed = list(resolved.test_keys)
-                            errors.extend(
-                                _validate_intake_tests_in_package(
-                                    s.sr_no, wl + nwl, allowed
-                                )
-                            )
-                            errors.extend(
-                                _validate_report_format_for_package(
-                                    s.sr_no, s.report_format, wl, nwl
-                                )
-                            )
+                    )
             else:
                 available = tests_for_category(category)
                 keys = filter_keys_for_category(list(s.test_keys or []), category)

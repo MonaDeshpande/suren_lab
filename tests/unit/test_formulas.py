@@ -10,20 +10,17 @@ from services.protocols.test_catalog import (
     CATEGORY_FOOD,
     CATEGORY_WATER,
     FOOD_TEST_KEYS,
-    JAGGERY_TEST_KEYS,
-    NUTRITION_TEST_KEYS,
     TEST_CATALOG,
     WATER_TEST_KEYS,
     default_test_keys_for_category,
     get_test,
-    has_mixed_food_families,
     missing_required_inputs,
     tests_for_category as _catalog_tests_for_category,
 )
 
 
 MOISTURE_CTX = {"moisture": 6.0}
-BN_MOISTURE_CTX = {"bn_moisture": 6.0}
+BN_MOISTURE_CTX = {"moisture": 6.0}
 
 
 class TestAppearance:
@@ -340,7 +337,7 @@ class TestWaterCalciumCaco3:
 
 class TestBasicNutritionMoisture:
     def test_happy(self):
-        display, numeric = get_test("bn_moisture").calculate(
+        display, numeric = get_test("moisture").calculate(
             {"w1": 10.5, "w2": 10.2, "w": 5.0}, {}
         )
         assert display == "6.0"
@@ -350,7 +347,7 @@ class TestBasicNutritionMoisture:
 class TestBasicNutritionProtein:
     def test_happy_naoh(self):
         # Nitrogen = 0.014 × 1.0 × (10 - 5) × 100 / 5 = 1.4 ; Protein = 1.4 × 6.25 = 8.75
-        display, numeric = get_test("bn_protein").calculate(
+        display, numeric = get_test("protein").calculate(
             {
                 "titrant": "NaOH",
                 "w": 5.0,
@@ -365,7 +362,7 @@ class TestBasicNutritionProtein:
         assert numeric == 8.75
 
     def test_happy_hcl(self):
-        display, numeric = get_test("bn_protein").calculate(
+        display, numeric = get_test("protein").calculate(
             {
                 "titrant": "HCl",
                 "w": 5.0,
@@ -380,7 +377,7 @@ class TestBasicNutritionProtein:
         assert numeric == 4.38
 
     def test_legacy_defaults_to_naoh(self):
-        display, numeric = get_test("bn_protein").calculate(
+        display, numeric = get_test("protein").calculate(
             {
                 "w": 5.0,
                 "n_naoh": 1.0,
@@ -395,13 +392,13 @@ class TestBasicNutritionProtein:
 
 class TestBasicNutritionCarbohydrate:
     def test_from_context(self):
-        display, numeric = get_test("bn_carbohydrate").calculate(
+        display, numeric = get_test("carbohydrate").calculate(
             {},
             {
-                "bn_moisture": 6.0,
-                "bn_protein": 10.0,
-                "bn_total_fat": 5.0,
-                "bn_total_ash": 2.0,
+                "moisture": 6.0,
+                "protein": 10.0,
+                "total_fat": 5.0,
+                "total_ash_wet": 2.0,
             },
         )
         assert numeric == 77.0
@@ -409,16 +406,16 @@ class TestBasicNutritionCarbohydrate:
 
 class TestBasicNutritionCalories:
     def test_from_context(self):
-        display, numeric = get_test("bn_calories").calculate(
+        display, numeric = get_test("calories").calculate(
             {},
-            {"bn_protein": 10.0, "bn_carbohydrate": 74.0, "bn_total_fat": 5.0},
+            {"protein": 10.0, "carbohydrate": 74.0, "total_fat": 5.0},
         )
         assert numeric == 381.0
 
 
 class TestBasicNutritionFat:
     def test_happy(self):
-        display, numeric = get_test("bn_total_fat").calculate(
+        display, numeric = get_test("total_fat").calculate(
             {"w": 10.0, "w1": 20.0, "w2": 21.5}, {}
         )
         assert numeric == 15.0
@@ -427,7 +424,7 @@ class TestBasicNutritionFat:
 class TestBasicNutritionTotalAsh:
     def test_happy(self):
         # (20.15 - 20.0) × 100 / 5 = 3.0
-        display, numeric = get_test("bn_total_ash").calculate(
+        display, numeric = get_test("total_ash_wet").calculate(
             {"w1": 20.0, "w2": 20.15, "w": 5.0}, {}
         )
         assert display == "3.0"
@@ -435,14 +432,14 @@ class TestBasicNutritionTotalAsh:
 
     def test_zero_weight(self):
         with pytest.raises(ValueError, match="cannot be zero"):
-            get_test("bn_total_ash").calculate(
+            get_test("total_ash_wet").calculate(
                 {"w1": 20.0, "w2": 20.15, "w": 0.0}, {}
             )
 
 
 class TestBasicNutritionAshInsoluble:
     def test_dry_basis(self):
-        display, numeric = get_test("bn_ash_insoluble_hcl").calculate(
+        display, numeric = get_test("acid_insoluble_ash").calculate(
             {"w1": 20.0, "w2": 20.05, "w": 5.0},
             BN_MOISTURE_CTX,
         )
@@ -451,7 +448,7 @@ class TestBasicNutritionAshInsoluble:
 
     def test_missing_moisture(self):
         with pytest.raises(ValueError, match="Moisture"):
-            get_test("bn_ash_insoluble_hcl").calculate(
+            get_test("acid_insoluble_ash").calculate(
                 {"w1": 20.0, "w2": 20.05, "w": 5.0},
                 {},
             )
@@ -459,7 +456,7 @@ class TestBasicNutritionAshInsoluble:
 
 class TestBasicNutritionCrudeFibre:
     def test_happy(self):
-        display, numeric = get_test("bn_crude_fibre").calculate(
+        display, numeric = get_test("crude_fibre").calculate(
             {"w": 10.0, "w1": 20.0, "w2": 21.5}, {}
         )
         assert display == "15.0"
@@ -469,7 +466,7 @@ class TestBasicNutritionCrudeFibre:
 class TestBasicNutritionAddedSugar:
     def test_dry_basis(self):
         # wet = 0.5×250×10/(5×50)=5.0; dry=5×100/94≈5.32
-        display, numeric = get_test("bn_added_sugar").calculate(
+        display, numeric = get_test("added_sugar").calculate(
             {"sugar_conc": 0.5, "sample_wt": 5.0, "br": 50.0},
             BN_MOISTURE_CTX,
         )
@@ -478,7 +475,7 @@ class TestBasicNutritionAddedSugar:
 
     def test_zero_br(self):
         with pytest.raises(ValueError, match="non-zero"):
-            get_test("bn_added_sugar").calculate(
+            get_test("added_sugar").calculate(
                 {"sugar_conc": 0.5, "sample_wt": 5.0, "br": 0},
                 BN_MOISTURE_CTX,
             )
@@ -487,7 +484,7 @@ class TestBasicNutritionAddedSugar:
 class TestBasicNutritionTotalSugar:
     def test_dry_basis(self):
         # wet = 0.5×250×100/(5×25)=100; dry=100×100/94≈106.38
-        display, numeric = get_test("bn_total_sugar").calculate(
+        display, numeric = get_test("total_sugar").calculate(
             {"sugar_conc": 0.5, "sample_wt": 5.0, "br": 25.0},
             BN_MOISTURE_CTX,
         )
@@ -497,29 +494,18 @@ class TestBasicNutritionTotalSugar:
 
 class TestCatalogMeta:
     def test_catalog_test_count(self):
-        assert len(TEST_CATALOG) == 40
+        assert len(TEST_CATALOG) == 38
 
     def test_food_tests_count(self):
         food_keys = {t.key for t in _catalog_tests_for_category(CATEGORY_FOOD)}
-        assert len(food_keys) == 21
-        assert len(FOOD_TEST_KEYS) == 21
-        assert food_keys == {k for k, t in TEST_CATALOG.items() if CATEGORY_FOOD in t.categories}
+        assert len(FOOD_TEST_KEYS) == 19
+        assert food_keys == set(FOOD_TEST_KEYS)
 
-    def test_food_protocol_row_breakdown(self):
-        """11 Jaggery + 11 Basic Nutrition protocol rows share one Appearance key."""
-        assert len(JAGGERY_TEST_KEYS) == 11
-        assert len(NUTRITION_TEST_KEYS) == 11
-        assert len(FOOD_TEST_KEYS) == 21
-        assert JAGGERY_TEST_KEYS[0] == NUTRITION_TEST_KEYS[0] == "appearance"
-
-    def test_nutrition_keys(self):
-        assert len(NUTRITION_TEST_KEYS) == 11
-        assert all(k in FOOD_TEST_KEYS for k in NUTRITION_TEST_KEYS)
-
-    def test_mixed_families_detection(self):
-        assert has_mixed_food_families(["moisture", "bn_protein"])
-        assert not has_mixed_food_families(["moisture", "total_ash"])
-        assert not has_mixed_food_families(["bn_moisture", "bn_protein"])
+    def test_unified_food_catalog(self):
+        assert "moisture" in FOOD_TEST_KEYS
+        assert "protein" in FOOD_TEST_KEYS
+        assert "total_ash_wet" in FOOD_TEST_KEYS
+        assert not any(k.startswith("bn_") for k in FOOD_TEST_KEYS)
 
     def test_water_tests_count(self):
         from services.protocols.test_catalog import WATER_MICRO_TEST_KEYS
@@ -559,7 +545,7 @@ class TestCatalogMeta:
         from services.protocols.test_catalog import CATEGORY_FOOD, list_tests_for_select
 
         options = list_tests_for_select(CATEGORY_FOOD)
-        assert len(options) == 21
+        assert len(options) == 19
         labels = [lbl for _, lbl in options]
         assert not any("[Jaggery]" in lbl for lbl in labels)
         assert not any("[Basic Nutrition]" in lbl for lbl in labels)

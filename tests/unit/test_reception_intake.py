@@ -203,11 +203,7 @@ class TestFoodIntakePackagesReady:
         assert ready is False
         assert blocked == ["Enter at least one sample product name in the table below"]
 
-    def test_defined_package_ready(self, monkeypatch):
-        monkeypatch.setattr(
-            "services.test_packages.describe_sample_package_for_product",
-            lambda name, **kw: {"status": "defined"},
-        )
+    def test_named_food_row_ready_without_admin_package(self):
         ready, blocked = food_intake_packages_ready(
             [{"Sr. No": 1, "Name of sample": "Jaggery"}],
             CATEGORY_FOOD,
@@ -215,7 +211,7 @@ class TestFoodIntakePackagesReady:
         assert ready is True
         assert blocked == []
 
-    def test_not_defined_blocked(self, monkeypatch):
+    def test_named_food_row_ready_even_if_describe_not_defined(self, monkeypatch):
         monkeypatch.setattr(
             "services.test_packages.describe_sample_package_for_product",
             lambda name, **kw: {"status": "not_defined"},
@@ -223,59 +219,6 @@ class TestFoodIntakePackagesReady:
         ready, blocked = food_intake_packages_ready(
             [{"Sr. No": 1, "Name of sample": "Jaggery"}],
             CATEGORY_FOOD,
-        )
-        assert ready is False
-        assert any("Jaggery" in item for item in blocked)
-
-    def test_inactive_blocked(self, monkeypatch):
-        monkeypatch.setattr(
-            "services.test_packages.describe_sample_package_for_product",
-            lambda name, **kw: {"status": "inactive"},
-        )
-        ready, blocked = food_intake_packages_ready(
-            [{"Sr. No": 1, "Name of sample": "Jaggery"}],
-            CATEGORY_FOOD,
-        )
-        assert ready is False
-        assert any("inactive" in item for item in blocked)
-
-    def test_ambiguous_requires_type_selection(self, monkeypatch):
-        monkeypatch.setattr(
-            "services.test_packages.describe_sample_package_for_product",
-            lambda name, **kw: {"status": "ambiguous"},
-        )
-        ready, blocked = food_intake_packages_ready(
-            [{"Sr. No": 1, "Name of sample": "Masala"}],
-            CATEGORY_FOOD,
-            session={},
-        )
-        assert ready is False
-        assert any("select test package type" in item for item in blocked)
-
-    def test_duplicate_blocked(self, monkeypatch):
-        monkeypatch.setattr(
-            "services.test_packages.describe_sample_package_for_product",
-            lambda name, **kw: {
-                "status": "duplicate",
-                "duplicate_package_ids": [44, 45],
-            },
-        )
-        ready, blocked = food_intake_packages_ready(
-            [{"Sr. No": 1, "Name of sample": "Goda Masala"}],
-            CATEGORY_FOOD,
-        )
-        assert ready is False
-        assert any("duplicate" in item.lower() for item in blocked)
-
-    def test_ambiguous_with_selection_ready(self, monkeypatch):
-        monkeypatch.setattr(
-            "services.test_packages.describe_sample_package_for_product",
-            lambda name, **kw: {"status": "ambiguous"},
-        )
-        ready, blocked = food_intake_packages_ready(
-            [{"Sr. No": 1, "Name of sample": "Masala"}],
-            CATEGORY_FOOD,
-            session={"test_package_type_1": "FSSAI"},
         )
         assert ready is True
         assert blocked == []

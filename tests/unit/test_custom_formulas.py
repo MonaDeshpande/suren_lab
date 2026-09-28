@@ -25,7 +25,6 @@ def _sample_record() -> CustomFormula:
         expression="((W1 - W2) * 100) / W",
         use_dry_basis=True,
         moisture_input_key=None,
-        protocol_family="jaggery",
         is_active=True,
         is_validated=True,
         current_version_no=1,

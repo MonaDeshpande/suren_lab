@@ -47,10 +47,10 @@ def apply_composite_defaults(test_key: str, inputs: dict[str, Any]) -> dict[str,
     Analyst may edit the computed value; saved values are not overwritten.
     """
     out = dict(inputs or {})
-    if test_key == "bn_moisture":
+    if test_key == "moisture":
         out = _sum_if_blank("w1", out, ("empty_dish", "w"))
         out = _sum_if_blank("w2", out, ("after_dry",))
-    elif test_key == "bn_total_ash":
+    elif test_key == "total_ash_wet":
         out = _sum_if_blank("before_ign", out, ("w1", "w"))
         out = _sum_if_blank("w2", out, ("after_ign",))
     return out

@@ -48,7 +48,11 @@ from services.test_packages import (
 
     update_package,
 
+    upsert_food_product_defaults,
+
 )
+
+from services.protocols.test_catalog import food_intake_catalog_keys
 
 from db.connection import get_db
 
@@ -114,7 +118,7 @@ def test_package_crud_and_versioning(require_db, clean_packages):
 
     keys_wl = ["moisture", "total_ash", "added_color"]
 
-    keys_nwl = ["bn_protein"]
+    keys_nwl = ["protein"]
 
     pkg = create_package(name, PACKAGE_TYPE_FSSAI, keys_wl, keys_nwl)
 
@@ -138,9 +142,13 @@ def test_package_crud_and_versioning(require_db, clean_packages):
 
     assert resolved.package_id == pkg.id
 
-    assert resolved.test_keys_with_logo == keys_wl
+    assert resolved.saved_test_keys_with_logo == keys_wl
 
-    assert resolved.test_keys_without_logo == keys_nwl
+    assert resolved.saved_test_keys_without_logo == keys_nwl
+
+    catalog = food_intake_catalog_keys()
+
+    assert resolved.test_keys_with_logo == catalog
 
 
 
@@ -150,7 +158,7 @@ def test_package_crud_and_versioning(require_db, clean_packages):
 
         ["moisture"],
 
-        ["bn_protein", "bn_total_fat"],
+        ["protein", "total_fat"],
 
         "Removed ash per SOP update for QA",
 
@@ -165,7 +173,7 @@ def test_package_crud_and_versioning(require_db, clean_packages):
 
     assert updated.test_keys_with_logo == ["moisture"]
 
-    assert updated.test_keys_without_logo == ["bn_protein", "bn_total_fat"]
+    assert updated.test_keys_without_logo == ["protein", "total_fat"]
 
 
 
@@ -185,7 +193,7 @@ def test_package_crud_and_versioning(require_db, clean_packages):
 
     assert resolved2.package_version_no == 2
 
-    assert resolved2.test_keys_with_logo == ["moisture"]
+    assert resolved2.saved_test_keys_with_logo == ["moisture"]
 
 
 
@@ -193,7 +201,13 @@ def test_package_crud_and_versioning(require_db, clean_packages):
 
     assert get_package(updated.id).is_active is False
 
-    assert resolve_package_tests(name, PACKAGE_TYPE_FSSAI) is None
+    auto = resolve_package_tests(name, PACKAGE_TYPE_FSSAI)
+
+    assert auto is not None
+
+    assert auto.saved_test_keys_with_logo == []
+
+    clean_packages.append(auto.package_id)
 
 
 
@@ -205,12 +219,12 @@ def test_package_unique_per_name(require_db, clean_packages):
 
     name = f"QA Sugar {suffix}"
 
-    pkg = create_package(name, PACKAGE_TYPE_NUTRITION_ONLY, ["bn_moisture"], [])
+    pkg = create_package(name, PACKAGE_TYPE_NUTRITION_ONLY, ["moisture"], [])
 
     clean_packages.append(pkg.id)
 
     with pytest.raises(ValueError, match="already exists"):
-        create_package(name, PACKAGE_TYPE_NUTRITION_ONLY, ["bn_protein"], [])
+        create_package(name, PACKAGE_TYPE_NUTRITION_ONLY, ["protein"], [])
 
     with pytest.raises(ValueError, match="already exists"):
         create_package(name, PACKAGE_TYPE_FSSAI, ["moisture"], ["total_ash"])
@@ -223,7 +237,10 @@ def test_activate_package_after_deactivate(require_db, clean_packages):
     clean_packages.append(pkg.id)
 
     delete_package(pkg.id, "QA deactivate before activate test")
-    assert resolve_package_tests(name, PACKAGE_TYPE_FSSAI) is None
+    auto = resolve_package_tests(name, PACKAGE_TYPE_FSSAI)
+    assert auto is not None
+    clean_packages.append(auto.package_id)
+    delete_package(auto.package_id, "QA remove auto profile before reactivate")
     desc = describe_sample_package(name, PACKAGE_TYPE_FSSAI)
     assert desc["status"] == "inactive"
 
@@ -260,7 +277,8 @@ def test_resolve_package_for_product_single_active(require_db, clean_packages):
     resolved = resolve_package_for_product(name)
     assert resolved is not None
     assert resolved.package_id == pkg.id
-    assert set(resolved.test_keys) == {"moisture", "total_ash"}
+    saved = set(resolved.saved_test_keys_with_logo + resolved.saved_test_keys_without_logo)
+    assert saved == {"moisture", "total_ash"}
 
     desc = describe_sample_package_for_product(name)
     assert desc["status"] == "defined"
@@ -273,7 +291,7 @@ def test_resolve_package_for_product_duplicate(require_db, clean_packages):
     pkg1 = create_package(name, PACKAGE_TYPE_FSSAI, ["moisture"], [])
     clean_packages.append(pkg1.id)
     delete_package(pkg1.id, "QA setup duplicate test")
-    pkg2 = create_package(name, PACKAGE_TYPE_BASIC_NUTRITION, ["bn_protein"], [])
+    pkg2 = create_package(name, PACKAGE_TYPE_BASIC_NUTRITION, ["protein"], [])
     clean_packages.append(pkg2.id)
 
     from db.connection import get_db
@@ -285,9 +303,27 @@ def test_resolve_package_for_product_duplicate(require_db, clean_packages):
                 (pkg1.id,),
             )
 
-    assert resolve_package_for_product(name) is None
+    resolved = resolve_package_for_product(name)
+    assert resolved is not None
+    assert resolved.package_id == max(pkg1.id, pkg2.id)
     desc = describe_sample_package_for_product(name)
-    assert desc["status"] == "duplicate"
+    assert desc["status"] == "defined"
     assert desc["active_count"] >= 2
     assert len(desc.get("duplicate_package_ids") or []) >= 2
+
+
+def test_food_product_memory_upsert_and_recall(require_db, clean_packages):
+    suffix = uuid.uuid4().hex[:8]
+    name = f"QA Masala {suffix}"
+    first = resolve_package_for_product(name)
+    assert first is not None
+    clean_packages.append(first.package_id)
+    assert first.saved_test_keys_with_logo == []
+
+    upsert_food_product_defaults(name, ["moisture"], ["total_ash"])
+    second = resolve_package_for_product(name)
+    assert second is not None
+    assert second.saved_test_keys_with_logo == ["moisture"]
+    assert second.saved_test_keys_without_logo == ["total_ash"]
+    assert "protein" in second.catalog_test_keys_with_logo
 

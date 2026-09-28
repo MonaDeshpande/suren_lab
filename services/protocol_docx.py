@@ -22,9 +22,11 @@ from pathlib import Path
 from typing import Any, Optional
 
 from docx import Document
+from docx.enum.section import WD_SECTION
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.shared import Inches, Pt
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
@@ -54,23 +56,37 @@ from services.protocols.test_catalog import (
     TEST_CATALOG,
     catalog_keys_for_category,
     default_water_micro_procedure,
+    food_formula_display,
+    FOOD_FORMULA_DISPLAY,
     get_test,
     normalize_category,
-    nutrition_formula_display,
     protein_normality_key,
     protein_normality_label,
     protein_titrant_from,
     test_unsaved_display_name,
-    uses_nutrition_template,
 )
-from services.test_packages import is_nutrition_package_type, normalize_package_type
+from services.protocol_worksheet_bindings import (
+    JAGGERY_SUGAR_READINGS,
+    JAGGERY_SUGAR_TEST_KEYS,
+    NUTRITION_SUGAR_READINGS,
+    NUTRITION_SUGAR_TEST_KEYS,
+    SUGAR_FORMULA_ROW_INDEX,
+    WorksheetBinding,
+    find_sugar_worksheet_table,
+    food_formula_row_map,
+    food_readings_row_map,
+    food_worksheet_bindings_for_sample,
+    resolve_binding_table,
+    resolve_reading_row_index,
+    table_text,
+)
 
-JAGGERY_TEMPLATE_PATH = JAGGERY_PROTOCOL_PATH
 WATER_TEMPLATE_PATH = WATER_PROTOCOL_PATH
 WATER_POTABILITY_MICRO_APPENDIX_PATH = (
     WATER_PROTOCOL_PATH.parent / "Water For  Potability Micro Protocol LLP 1.docx"
 )
 NUTRITION_TEMPLATE_PATH = NUTRITION_PROTOCOL_PATH
+FOOD_TEMPLATE_PATH = NUTRITION_TEMPLATE_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -85,94 +101,13 @@ def _protocol_layout_reference_path() -> Path:
     )
     return NUTRITION_TEMPLATE_PATH
 
-# Legacy alias
-TEMPLATE_PATH = JAGGERY_TEMPLATE_PATH
-
-# test_key → (table_index, formula_row_indices)
-# Row indices match assets/_jag_struct.txt (0-based).
-WORKSHEET_FORMULAS: dict[str, tuple[int, list[int]]] = {
-    "moisture": (5, [6]),
-    "total_ash": (6, [6, 7]),
-    "acid_insoluble_ash": (8, [6, 7]),
-    "extraneous_matter": (10, [4, 5]),
-    "invert_sugar": (12, [6]),
-    "reducing_sugar": (12, [6]),
-    "sulphated_ash": (14, [7, 8]),
-    "sulphur_dioxide": (15, [2]),
-}
-
-# test_key → (table_index, [(row_idx, input_key), ...]) for Readings column
-WORKSHEET_READINGS: dict[str, tuple[int, list[tuple[int, str]]]] = {
-    "moisture": (
-        5,
-        [
-            (1, "empty_dish"),
-            (2, "w1"),
-            (3, "w"),
-            (4, "after_dry"),
-            (5, "w2"),
-        ],
-    ),
-    "total_ash": (
-        6,
-        [
-            (1, "w1"),
-            (2, "before_ign"),
-            (3, "w"),
-            (4, "after_ign"),
-            (5, "w2"),
-        ],
-    ),
-    "acid_insoluble_ash": (
-        8,
-        [
-            (1, "w1"),
-            (2, "before_ign"),
-            (3, "w"),
-            (4, "after_ign"),
-            (5, "w2"),
-        ],
-    ),
-    "extraneous_matter": (
-        10,
-        [
-            (1, "w"),
-            (2, "w2_filter"),
-            (3, "w1_matter"),
-        ],
-    ),
-    "sulphated_ash": (
-        14,
-        [
-            (1, "w1"),
-            (2, "before_ign"),
-            (3, "w"),
-            (4, "after_ign"),
-            (5, "after_ign"),
-            (6, "w2"),
-        ],
-    ),
-    "sulphur_dioxide": (
-        15,
-        [
-            (1, "sample_wt"),
-        ],
-    ),
-}
+# Legacy alias — all food protocols use the unified template.
+TEMPLATE_PATH = NUTRITION_TEMPLATE_PATH
 
 # test_key → (table_index, row_idx, col_idx) for result-only worksheet cells
 WORKSHEET_RESULT_CELLS: dict[str, tuple[int, int, int]] = {
-    "added_color": (9, 1, 1),
+    "added_color": (12, 1, 1),
 }
-
-# Shared sugar worksheet (table 12): row → (preferred_test_key, input_key)
-SUGAR_READINGS: list[tuple[int, str, str]] = [
-    (1, "reducing_sugar", "sample_wt"),
-    (2, "reducing_sugar", "fehling_reducing"),
-    (3, "reducing_sugar", "br_reducing"),
-    (4, "invert_sugar", "fehling_invert"),
-    (5, "invert_sugar", "br_invert"),
-]
 
 # Water protocol — table indices from reference/Water protocol 2025.docx
 WATER_WORKSHEET_FORMULAS: dict[str, tuple[int, list[int]]] = {
@@ -213,45 +148,21 @@ WATER_SUMMARY_ROWS: dict[int, str] = {
     11: "turbidity",
 }
 
-# Jaggery page-1 summary (table 2) — explicit map avoids fuzzy name collisions
-# with nutrition catalog entries like "Total Sugar".
-JAGGERY_SUMMARY_ROWS: dict[int, str] = {
-    1: "appearance",
-    2: "moisture",
-    3: "total_ash",
-    4: "acid_insoluble_ash",
-    5: "added_color",
-    6: "extraneous_matter",
-    7: "invert_sugar",
-    8: "reducing_sugar",
-    9: "sucrose",
-    10: "sulphated_ash",
-    11: "sulphur_dioxide",
-}
-
-# Worksheet table groups removed when those tests were not conducted.
-# Optional third element: section title substring(s) to remove with the block.
-JAGGERY_PRUNE_BLOCKS: list[tuple[list[int], list[str], list[str]]] = [
-    ([3, 4], ["appearance"], ["APPEARANCE"]),
-    ([5], ["moisture"], ["MOISTURE"]),
-    ([6], ["total_ash"], ["TOTAL ASH"]),
-    ([7, 8], ["acid_insoluble_ash"], ["ASH INSOLUBLE"]),
-    ([9], ["added_color"], ["ADDED COLOR"]),
-    ([10], ["extraneous_matter"], ["EXTRANEOUS MATTER"]),
-    ([11, 12], ["invert_sugar", "reducing_sugar", "sucrose"], ["SUGAR"]),
-    ([13, 14], ["sulphated_ash"], ["SULPHATED ASH"]),
-    ([15], ["sulphur_dioxide"], ["SULPHUR DIOXIDE"]),
-]
-
-NUTRITION_PRUNE_BLOCKS: list[tuple[list[int], list[str], list[str]]] = [
+FOOD_PRUNE_BLOCKS: list[tuple[list[int], list[str], list[str]]] = [
     ([2], ["appearance"], ["APPEARANCE"]),
-    ([3], ["bn_moisture"], ["MOISTURE"]),
-    ([4], ["bn_total_ash"], ["TOTAL ASH"]),
-    ([5], ["bn_total_fat"], ["TOTAL FAT"]),
-    ([6, 7], ["bn_protein"], ["PROTEIN"]),
-    ([8], ["bn_ash_insoluble_hcl"], ["ASH INSOLUBLE"]),
-    ([9], ["bn_crude_fibre"], ["CRUDE FIBRE", "FIBRE"]),
-    ([10], ["bn_added_sugar", "bn_total_sugar"], ["SUGAR"]),
+    ([3], ["moisture"], ["MOISTURE"]),
+    ([4], ["total_ash_wet"], ["TOTAL ASH"]),
+    ([5], ["total_fat"], ["TOTAL FAT", "FAT"]),
+    ([6, 7], ["protein"], ["PROTEIN"]),
+    ([8], ["acid_insoluble_ash"], ["ASH INSOLUBLE", "INSOLUBLE"]),
+    ([9], ["crude_fibre"], ["CRUDE FIBRE", "FIBRE"]),
+    ([10], ["added_sugar", "total_sugar"], ["SUGAR"]),
+    ([11], ["total_ash"], ["ASH W/W"]),
+    ([12], ["added_color"], ["ADDED COLOR"]),
+    ([13], ["extraneous_matter"], ["EXTRANEOUS"]),
+    ([14], ["invert_sugar", "reducing_sugar", "sucrose"], ["REDUCING", "INVERT"]),
+    ([15], ["sulphated_ash"], ["SULPHATED"]),
+    ([16], ["sulphur_dioxide"], ["SULPHUR", "SO2"]),
 ]
 
 WATER_PRUNE_BLOCKS: list[tuple[list[int], list[str], list[str]]] = [
@@ -264,114 +175,40 @@ WATER_PRUNE_BLOCKS: list[tuple[list[int], list[str], list[str]]] = [
     ([12], ["calcium_ca", "calcium_caco3"], ["CALCIUM"]),
 ]
 
-# Basic Nutrition — reference/Basic Nutrition Protocol 2026.docx
-NUTRITION_WORKSHEET_FORMULAS: dict[str, tuple[int, list[int]]] = {
-    "bn_moisture": (3, [7]),
-    "bn_total_ash": (4, [7]),
-    "bn_total_fat": (5, [4]),
-    "bn_ash_insoluble_hcl": (8, [6, 7]),
-    "bn_crude_fibre": (9, [4]),
-    "bn_added_sugar": (10, [6]),
-    "bn_total_sugar": (10, [6]),
-}
+# Table indices in reference/Water protocol 2025.docx (for layout sync).
+WATER_REF_PHYSICAL_TABLE_INDEX = 3
+WATER_REF_REPEAT_HEADER_INDICES = [2, 5, 8, 11]
+WATER_REF_WORKSHEET_3COL_INDICES = [4, 6, 7, 9, 10, 12]
 
-# Tests whose worked math lives in body paragraphs (not worksheet table rows).
-NUTRITION_PARAGRAPH_FORMULA_TESTS = frozenset(
-    {"bn_protein", "bn_carbohydrate", "bn_calories"}
-)
-
-NUTRITION_WORKSHEET_READINGS: dict[str, tuple[int, list[tuple[int, str]]]] = {
-    "bn_moisture": (
-        3,
-        [
-            (1, "empty_dish"),
-            (2, "w1"),
-            (3, "w"),
-            (4, "after_dry"),
-            (5, "w2"),
-        ],
-    ),
-    "bn_total_ash": (
-        4,
-        [
-            (1, "w1"),
-            (2, "before_ign"),
-            (3, "w"),
-            (4, "after_ign"),
-            (5, "w2"),
-        ],
-    ),
-    "bn_total_fat": (5, [(1, "w"), (2, "w1"), (3, "w2")]),
-    "bn_protein": (
-        6,
-        [(1, "w"), (2, "n_naoh"), (3, "n_hcl"), (4, "br_blank"), (5, "br_sample")],
-    ),
-    "bn_ash_insoluble_hcl": (
-        8,
-        [
-            (1, "w1"),
-            (2, "before_ign"),
-            (3, "w"),
-            (4, "after_ign"),
-            (5, "w2"),
-        ],
-    ),
-    "bn_crude_fibre": (9, [(1, "w"), (2, "w1"), (3, "w2")]),
-}
-
-NUTRITION_SUGAR_READINGS: list[tuple[int, str, str]] = [
-    (1, "bn_added_sugar", "sample_wt"),
-    (2, "bn_added_sugar", "fehling"),
-    (3, "bn_added_sugar", "br"),
-    (4, "bn_total_sugar", "fehling"),
-    (5, "bn_total_sugar", "br"),
+WATER_SECTION_TITLE_REF_TABLE: list[tuple[tuple[str, ...], int]] = [
+    (("TDS",), 4),
+    (("CHLORIDE", "CHLORIDES"), 6),
+    (("ALKALINITY",), 7),
+    (("MAGNESIUM",), 9),
+    (("HARDNESS",), 10),
+    (("CALCIUM",), 12),
 ]
 
-NUTRITION_SUMMARY_ROWS: dict[int, str] = {
-    1: "appearance",
-    2: "bn_moisture",
-    3: "bn_total_ash",
-    4: "bn_total_fat",
-    5: "bn_protein",
-    6: "bn_carbohydrate",
-    7: "bn_calories",
-    8: "bn_ash_insoluble_hcl",
-    9: "bn_crude_fibre",
-    10: "bn_added_sugar",
-    11: "bn_total_sugar",
-}
-
-
-def _uses_nutrition_protocol(sample: SampleRecord) -> bool:
-    """
-    Basic Nutrition Word template when package group is Basic or Detailed Nutrition.
-
-    Falls back to legacy bn_* key detection when package_type is missing on old rows.
-    """
-    ptype = normalize_package_type(getattr(sample, "package_type", None) or "")
-    if ptype:
-        return is_nutrition_package_type(ptype)
-    return uses_nutrition_template(sample.selected_test_keys())
-
-
-def _is_nutrition_sample(sample: SampleRecord) -> bool:
-    return _uses_nutrition_protocol(sample)
-
+# Tests whose worked math lives in body paragraphs (not worksheet table rows).
+FOOD_PARAGRAPH_FORMULA_TESTS = frozenset(
+    {"protein", "carbohydrate", "calories"}
+)
+NUTRITION_PARAGRAPH_FORMULA_TESTS = FOOD_PARAGRAPH_FORMULA_TESTS
 
 def _template_path(sample: SampleRecord) -> Path:
     if normalize_category(sample.category) == CATEGORY_WATER:
         return WATER_TEMPLATE_PATH
-    if _uses_nutrition_protocol(sample):
-        return NUTRITION_TEMPLATE_PATH
-    return JAGGERY_TEMPLATE_PATH
+    return NUTRITION_TEMPLATE_PATH
+
+
+def _is_food_protocol(sample: SampleRecord) -> bool:
+    return normalize_category(sample.category) != CATEGORY_WATER
 
 
 def _worksheet_formulas_for(sample: SampleRecord) -> dict[str, tuple[int, list[int]]]:
     if normalize_category(sample.category) == CATEGORY_WATER:
         return WATER_WORKSHEET_FORMULAS
-    if _uses_nutrition_protocol(sample):
-        return NUTRITION_WORKSHEET_FORMULAS
-    return WORKSHEET_FORMULAS
+    return food_formula_row_map(sample)
 
 
 def _worksheet_readings_for(
@@ -379,9 +216,7 @@ def _worksheet_readings_for(
 ) -> dict[str, tuple[int, list[tuple[int, str]]]]:
     if normalize_category(sample.category) == CATEGORY_WATER:
         return WATER_WORKSHEET_READINGS
-    if _uses_nutrition_protocol(sample):
-        return NUTRITION_WORKSHEET_READINGS
-    return WORKSHEET_READINGS
+    return food_readings_row_map(sample)
 
 
 def _analysis_date_display(header: ProtocolHeader) -> str:
@@ -445,6 +280,27 @@ WATER_HEADER_TEXT_COLOR = "FFFFFF"
 WATER_ZEBRA_FILL = "F3F4F6"
 WATER_BORDER_COLOR = "D0D0D0"
 WATER_DISCLAIMER_COLOR = "6B7280"
+
+# 3-column chemical worksheet grid (Sr.No | Description | Readings)
+WATER_WORKSHEET_COL_WIDTHS_TWIPS = [
+    int(Inches(0.75).twips),
+    int(Inches(4.5).twips),
+    int(Inches(1.75).twips),
+]
+
+WATER_CHEMICAL_FORMULA_KEYS = frozenset(
+    {
+        "tds",
+        "chlorides",
+        "total_alkalinity",
+        "magnesium",
+        "total_hardness",
+        "calcium_ca",
+        "calcium_caco3",
+    }
+)
+
+_WATER_STRUCT_SPACING_TWIPS = int(Pt(2).twips)
 
 
 def _apply_run_font(
@@ -876,6 +732,27 @@ def _paragraphs_in_table(table: Table) -> list[Paragraph]:
     return paras
 
 
+def _is_nutrition_body_formula_paragraph(text: str) -> bool:
+    """Basic Nutrition calculation paragraphs between worksheets (not worksheet tail)."""
+    lower = (text or "").lower()
+    if "moisture + ash + fat + protein" in lower:
+        return True
+    if "(protein + carbohydrate)" in lower:
+        return True
+    if "protein" in lower and "carbohydrate" in lower and "x 4" in lower:
+        return True
+    return False
+
+
+def _is_nutrition_paragraph_formula_heading(first_line: str) -> bool:
+    """Numbered Carbohydrate / Energy heading lines with no worksheet table."""
+    raw = (first_line or "").strip()
+    if not raw or len(raw) > 48 or not raw.rstrip().endswith("="):
+        return False
+    stripped = SECTION_TITLE_NUM_RE.sub("", raw, count=1).strip().lstrip(". ").lower()
+    return stripped.startswith("carbohydrate") or stripped.startswith("energy")
+
+
 def _tail_formula_paragraphs_after_table(
     doc: Document, table_el
 ) -> list[Paragraph]:
@@ -894,6 +771,10 @@ def _tail_formula_paragraphs_after_table(
             if _is_observation_heading(text):
                 break
             first = text.split("\n", 1)[0].strip()
+            if _is_nutrition_body_formula_paragraph(text):
+                break
+            if _is_nutrition_paragraph_formula_heading(first):
+                break
             if _is_observation_section_title_line(first):
                 break
             if _is_body_signature_paragraph(text):
@@ -909,6 +790,108 @@ def _chain_keep_with_next(paragraphs: list[Paragraph]) -> None:
         if (para.text or "").strip():
             _set_paragraph_keep_with_next(para)
             _set_paragraph_keep_lines(para)
+
+
+def _chain_nonempty_paragraphs_in_cell(cell) -> None:
+    """Keep multi-paragraph formula blocks inside one worksheet cell on one page."""
+    paras = [p for p in cell.paragraphs if (p.text or "").strip()]
+    if len(paras) < 2:
+        if paras:
+            _set_paragraph_keep_lines(paras[0])
+        return
+    _chain_keep_with_next(paras)
+    _set_paragraph_keep_lines(paras[-1])
+
+
+def _chain_formula_rows_together(table, row_indices: list[int]) -> None:
+    """Link consecutive formula rows so symbolic + worked lines do not split across pages."""
+    paras: list[Paragraph] = []
+    for row_idx in row_indices:
+        if row_idx >= len(table.rows):
+            continue
+        row = table.rows[row_idx]
+        for cell in row.cells:
+            for para in cell.paragraphs:
+                if (para.text or "").strip():
+                    paras.append(para)
+    if len(paras) >= 2:
+        _chain_keep_with_next(paras)
+        _set_paragraph_keep_lines(paras[-1])
+
+
+def _carbohydrate_heading_before_formula(
+    doc: Document,
+    formula_para: Paragraph,
+) -> Paragraph | None:
+    prev = formula_para._element.getprevious()
+    while prev is not None:
+        if prev.tag.endswith("tbl"):
+            break
+        if prev.tag.endswith("p"):
+            para = Paragraph(prev, doc)
+            text = (para.text or "").strip()
+            if not text or _paragraph_is_page_break_only(prev):
+                prev = prev.getprevious()
+                continue
+            first = text.split("\n", 1)[0].strip()
+            if _is_nutrition_paragraph_formula_heading(first):
+                return para
+            break
+        prev = prev.getprevious()
+    return None
+
+
+def _apply_nutrition_formula_paragraph_layout(
+    doc: Document,
+    by_key: dict[str, TestResultRow],
+) -> None:
+    """Keep protein/carb/calorie body formulas from splitting across pages."""
+    if "protein" in by_key:
+        nitrogen_para: Paragraph | None = None
+        protein_para: Paragraph | None = None
+        for para in doc.paragraphs:
+            lower = (para.text or "").lower()
+            if nitrogen_para is None and (
+                "nitrogen content" in lower
+                or "normality of naoh" in lower
+                or "normality of hcl" in lower
+            ):
+                nitrogen_para = para
+            if protein_para is None and lower.strip().startswith("total protein"):
+                protein_para = para
+        protein_chain = [p for p in (nitrogen_para, protein_para) if p is not None]
+        if protein_chain:
+            for para in protein_chain:
+                _set_paragraph_keep_lines(para)
+            _chain_keep_with_next(protein_chain)
+
+    if "carbohydrate" in by_key:
+        carb_formula: Paragraph | None = None
+        for para in doc.paragraphs:
+            if "moisture + ash + fat + protein" in (para.text or "").lower():
+                carb_formula = para
+                break
+        if carb_formula is not None:
+            heading = _carbohydrate_heading_before_formula(doc, carb_formula)
+            carb_chain = [p for p in (heading, carb_formula) if p is not None]
+            if heading is not None:
+                _set_paragraph_page_break_before(heading)
+            for para in carb_chain:
+                _set_paragraph_keep_lines(para)
+            if len(carb_chain) >= 2:
+                _chain_keep_with_next(carb_chain)
+            elif carb_chain:
+                _set_paragraph_keep_lines(carb_chain[0])
+
+    if "calories" in by_key:
+        for para in doc.paragraphs:
+            text = para.text or ""
+            lower = text.lower()
+            if "(protein + carbohydrate)" in lower or (
+                "protein" in lower and "carbohydrate" in lower and "x 4" in lower
+            ):
+                _set_paragraph_keep_lines(para)
+                break
 
 
 def _remove_existing_disclaimer_blocks(doc: Document) -> None:
@@ -937,12 +920,15 @@ def _is_worksheet_table(table) -> bool:
         return False
     if _is_summary_table(table):
         return False
-    hdr = (table.rows[0].cells[0].text or "").lower()
+    hdr_parts = " ".join(
+        (cell.text or "") for cell in table.rows[0].cells[:4]
+    ).lower()
     return (
-        "description" in hdr
-        or "sr. no" in hdr
-        or "sr no" in hdr
-        or "parameter" in hdr
+        "description" in hdr_parts
+        or "sr. no" in hdr_parts
+        or "sr no" in hdr_parts
+        or "sr.no" in hdr_parts
+        or "parameter" in hdr_parts
     )
 
 
@@ -1370,9 +1356,9 @@ def _moisture_from(inputs: dict[str, Any], ctx: dict[str, float]) -> Optional[fl
             return float(ctx["moisture"])
         except (TypeError, ValueError):
             pass
-    if ctx.get("bn_moisture") is not None:
+    if ctx.get("moisture") is not None:
         try:
-            return float(ctx["bn_moisture"])
+            return float(ctx["moisture"])
         except (TypeError, ValueError):
             pass
     return None
@@ -1442,20 +1428,261 @@ def _water_sample_includes_micro(sample: SampleRecord) -> bool:
     return bool(selected & set(WATER_MICRO_TEST_KEYS))
 
 
-def _remove_orphan_page_break_paragraphs(doc: Document) -> None:
-    """Drop empty paragraphs that only force a page break (common after table prune)."""
-    body = doc.element.body
-    for child in list(body):
-        if not (child.tag.endswith("p") and _paragraph_is_page_break_only(child)):
+def _wrap_water_formula_operators(text: str) -> str:
+    """Break long water chemical formulas vertically inside the Description column."""
+    line = (text or "").strip()
+    if not line:
+        return line
+    parts = re.split(r"(\s*[×/=]\s*)", line)
+    if len(parts) <= 1:
+        return line
+    out: list[str] = []
+    for part in parts:
+        chunk = part.strip()
+        if not chunk:
             continue
-        nxt = child.getnext()
-        if nxt is not None and nxt.tag.endswith("p"):
-            nxt_text = (Paragraph(nxt, doc).text or "").strip()
-            if _is_observation_heading(nxt_text):
-                continue
-        parent = child.getparent()
+        if chunk in ("×", "/", "="):
+            if out:
+                out[-1] = f"{out[-1]} {chunk}"
+            else:
+                out.append(chunk)
+        elif out and out[-1].endswith(("×", "/", "=")):
+            out[-1] = f"{out[-1]} {chunk}"
+        else:
+            out.append(chunk)
+    return "\n".join(out)
+
+
+def _fill_water_meta_grid_table(
+    table: Table,
+    sample: SampleRecord,
+    header: ProtocolHeader,
+) -> None:
+    """Fill the 3×6 water protocol identity block."""
+    if len(table.rows) < 3 or len(table.rows[0].cells) < 6:
+        return
+    r0, r1, r2 = table.rows[0], table.rows[1], table.rows[2]
+    _set_cell(r0.cells[0], "Protocol No")
+    _set_cell(r0.cells[1], header.protocol_no or "")
+    _set_cell(r0.cells[2], "Sample Issued to")
+    _set_cell(r0.cells[3], header.issued_to or "")
+    _set_cell(r0.cells[4], "Sample Issued by")
+    _set_cell(r0.cells[5], _protocol_issued_by_display(header.issued_by))
+
+    _set_cell(r1.cells[0], "Sample Name:")
+    _set_cell(r1.cells[1], sample.sample_name or "")
+    _set_cell(r1.cells[2], "Sample Received On:")
+    _set_cell(r1.cells[3], _fmt_date(header.sample_received_on))
+
+    _set_cell(r2.cells[0], "Lab Code No")
+    _set_cell(
+        r2.cells[1],
+        sample.lab_code or sample.sample_code or "",
+    )
+    _set_cell(r2.cells[2], "Date of Analysis:")
+    _set_cell(r2.cells[3], _analysis_date_display(header))
+
+
+def _insert_body_table_after(
+    doc: Document, after_el, rows: int, cols: int
+) -> Table:
+    """Insert a new body table immediately after *after_el*."""
+    table = doc.add_table(rows=rows, cols=cols)
+    tbl_el = table._tbl
+    body = doc.element.body
+    body.remove(tbl_el)
+    after_el.addnext(tbl_el)
+    return Table(tbl_el, doc)
+
+
+def _replace_water_page1_meta_table(
+    doc: Document,
+    sample: SampleRecord,
+    header: ProtocolHeader,
+) -> None:
+    """Replace page-1 identity table with a normalized 3×6 meta grid."""
+    if not doc.tables:
+        return
+    old = doc.tables[0]
+    parent = old._tbl.getparent()
+    if parent is None:
+        return
+    idx = list(parent).index(old._tbl)
+    new_table = doc.add_table(rows=3, cols=6)
+    new_el = new_table._tbl
+    parent.remove(new_el)
+    parent.insert(idx, new_el)
+    parent.remove(old._tbl)
+    new_table = doc.tables[0]
+    _fill_water_meta_grid_table(new_table, sample, header)
+
+
+def _is_water_signoff_table(table: Table) -> bool:
+    if not table.rows or len(table.columns) != 2:
+        return False
+    first = _cell_text(table.rows[0].cells[0]).lower()
+    return "prepared" in first and "issued" in first
+
+
+def _style_water_signoff_table(table: Table) -> None:
+    from services.docx_layout import set_cell_paragraph_alignment
+
+    for row in table.rows:
+        for cell in row.cells:
+            set_cell_paragraph_alignment(cell, WD_ALIGN_PARAGRAPH.LEFT)
+            for para in cell.paragraphs:
+                _set_paragraph_cell_spacing(
+                    para,
+                    before=_WATER_STRUCT_SPACING_TWIPS,
+                    after=_WATER_STRUCT_SPACING_TWIPS,
+                )
+                for run in para.runs:
+                    _apply_run_font(
+                        run,
+                        WATER_BODY_FONT,
+                        WATER_TABLE_DATA_FONT[1],
+                    )
+
+
+def _insert_water_signoff_table_after(
+    doc: Document,
+    after_el,
+    sample: SampleRecord,
+    header: ProtocolHeader,
+) -> Table:
+    """Two-column Prepared/Reviewed sign-off grid after chemical or micro blocks."""
+    insert_after = after_el
+    for _ in range(2):
+        insert_after = _insert_blank_paragraph_after(doc, insert_after)._element
+
+    table = _insert_body_table_after(doc, insert_after, rows=2, cols=2)
+    analyst = _protocol_issued_to(sample, header)
+    date_str = _analysis_date_display(header)
+    _set_cell(table.rows[0].cells[0], "Prepared & Issued by: Quality manager")
+    _set_cell(table.rows[0].cells[1], "Reviewed & Approved by:")
+    analyzed = f"Analyzed By: {analyst or 'Name'}"
+    if date_str:
+        analyzed = f"{analyzed}\n{date_str}"
+    else:
+        analyzed = f"{analyzed}\nDated signature:"
+    _set_cell(
+        table.rows[1].cells[0],
+        analyzed,
+    )
+    _set_cell(
+        table.rows[1].cells[1],
+        "Checked By: Technical Manager\nDated Signature",
+    )
+    _style_water_signoff_table(table)
+    for row in table.rows:
+        _set_row_cant_split(row)
+    return table
+
+
+def _apply_water_chemical_signoff(
+    doc: Document,
+    sample: SampleRecord,
+    header: ProtocolHeader,
+) -> None:
+    """Sign-off grid after the last chemical worksheet table."""
+    anchor = _last_chemical_worksheet_body_element(doc)
+    if anchor is None:
+        anchor = doc.element.body[-1] if len(doc.element.body) else None
+    if anchor is None:
+        return
+    insert_after = anchor
+    next_el = insert_after.getnext()
+    while next_el is not None and next_el.tag.endswith("p"):
+        para = Paragraph(next_el, doc)
+        if (para.text or "").strip() or _paragraph_has_page_break(next_el):
+            break
+        to_remove = next_el
+        next_el = next_el.getnext()
+        parent = to_remove.getparent()
         if parent is not None:
-            parent.remove(child)
+            parent.remove(to_remove)
+    _insert_water_signoff_table_after(doc, insert_after, sample, header)
+
+
+def _apply_cant_split_all_water_body_tables(doc: Document) -> None:
+    for table in doc.tables:
+        for row in table.rows:
+            _set_row_cant_split(row)
+
+
+def _apply_water_structural_spacing(doc: Document) -> None:
+    """Tight Pt(2) spacing on water meta, worksheets, observation, and sign-off."""
+    for table in doc.tables:
+        if table is doc.tables[0] or _is_worksheet_table(table):
+            _apply_water_structural_spacing_to_table(table)
+        elif _is_water_micro_observation_table(table) or _is_water_signoff_table(table):
+            _apply_water_structural_spacing_to_table(table)
+
+
+def _apply_water_structural_spacing_to_table(table: Table) -> None:
+    for row in table.rows:
+        for cell in row.cells:
+            for para in cell.paragraphs:
+                _set_paragraph_cell_spacing(
+                    para,
+                    before=_WATER_STRUCT_SPACING_TWIPS,
+                    after=_WATER_STRUCT_SPACING_TWIPS,
+                )
+
+
+def _remove_orphan_page_break_paragraphs(
+    doc: Document,
+    *,
+    drop_stray_empty_between_tables: bool = False,
+) -> None:
+    """Drop page-break-only paragraphs; optional water-only empty spacer cleanup."""
+    body = doc.element.body
+
+    def _should_drop_empty_para(child) -> bool:
+        if not drop_stray_empty_between_tables:
+            return False
+        if not child.tag.endswith("p"):
+            return False
+        para = Paragraph(child, doc)
+        if (para.text or "").strip():
+            return False
+        if _paragraph_is_page_break_only(child):
+            return True
+        prev = child.getprevious()
+        nxt = child.getnext()
+        if prev is not None and prev.tag.endswith("tbl"):
+            if nxt is None:
+                return True
+            if nxt.tag.endswith("tbl"):
+                return True
+            if nxt.tag.endswith("p"):
+                nxt_text = (Paragraph(nxt, doc).text or "").strip()
+                if not nxt_text and not _paragraph_is_page_break_only(nxt):
+                    return True
+        return False
+
+    changed = True
+    while changed:
+        changed = False
+        for child in list(body):
+            if not child.tag.endswith("p"):
+                continue
+            if _paragraph_is_page_break_only(child):
+                nxt = child.getnext()
+                if nxt is not None and nxt.tag.endswith("p"):
+                    nxt_text = (Paragraph(nxt, doc).text or "").strip()
+                    if _is_observation_heading(nxt_text):
+                        continue
+                parent = child.getparent()
+                if parent is not None:
+                    parent.remove(child)
+                    changed = True
+                continue
+            if _should_drop_empty_para(child):
+                parent = child.getparent()
+                if parent is not None:
+                    parent.remove(child)
+                    changed = True
 
 
 def _computed_result_value(
@@ -1758,7 +1985,7 @@ def worked_formula_lines(
                 f"= {ans or _fmt_num(worked, 1)}"
             ]
 
-        if test_key == "bn_moisture":
+        if test_key == "moisture":
             w1 = _input_num(inputs, "w1")
             w2 = _input_num(inputs, "w2")
             w = _input_num(inputs, "w")
@@ -1766,7 +1993,7 @@ def worked_formula_lines(
                 return []
             return [f"({_fmt_num(w1)} - {_fmt_num(w2)}) × 100 / {_fmt_num(w)} = {ans}"]
 
-        if test_key == "bn_total_ash":
+        if test_key == "total_ash_wet":
             w1 = _input_num(inputs, "w1")
             w2 = _input_num(inputs, "w2")
             w = _input_num(inputs, "w")
@@ -1774,7 +2001,7 @@ def worked_formula_lines(
                 return []
             return [f"({_fmt_num(w2)} - {_fmt_num(w1)}) × 100 / {_fmt_num(w)} = {ans}"]
 
-        if test_key == "bn_total_fat":
+        if test_key == "total_fat":
             w = _input_num(inputs, "w")
             w1 = _input_num(inputs, "w1")
             w2 = _input_num(inputs, "w2")
@@ -1782,7 +2009,7 @@ def worked_formula_lines(
                 return []
             return [f"({_fmt_num(w2)} - {_fmt_num(w1)}) × 100 / {_fmt_num(w)} = {ans}"]
 
-        if test_key == "bn_protein":
+        if test_key == "protein":
             from services.protocols.test_catalog import protein_formula_display
 
             w = _input_num(inputs, "w")
@@ -1810,11 +2037,11 @@ def worked_formula_lines(
             )
             return [nitrogen_line, protein_line]
 
-        if test_key == "bn_ash_insoluble_hcl":
+        if test_key == "acid_insoluble_ash":
             w1 = _input_num(inputs, "w1")
             w2 = _input_num(inputs, "w2")
             w = _input_num(inputs, "w")
-            moisture = ctx.get("bn_moisture")
+            moisture = ctx.get("moisture")
             if moisture is None:
                 moisture = _input_num(inputs, "moisture_pct")
             if None in (w1, w2, w) or w == 0 or moisture is None:
@@ -1831,7 +2058,7 @@ def worked_formula_lines(
             )
             return [wet_line, dry_line]
 
-        if test_key == "bn_crude_fibre":
+        if test_key == "crude_fibre":
             w = _input_num(inputs, "w")
             w1 = _input_num(inputs, "w1")
             w2 = _input_num(inputs, "w2")
@@ -1839,12 +2066,12 @@ def worked_formula_lines(
                 return []
             return [f"({_fmt_num(w2)} - {_fmt_num(w1)}) × 100 / {_fmt_num(w)} = {ans}"]
 
-        if test_key in ("bn_added_sugar", "bn_total_sugar"):
-            factor = 10.0 if test_key == "bn_added_sugar" else 100.0
+        if test_key in ("added_sugar", "total_sugar"):
+            factor = 10.0 if test_key == "added_sugar" else 100.0
             conc = _input_num(inputs, "sugar_conc")
             wt = _input_num(inputs, "sample_wt")
             br = _input_num(inputs, "br")
-            moisture = ctx.get("bn_moisture")
+            moisture = ctx.get("moisture")
             if moisture is None:
                 moisture = _input_num(inputs, "moisture_pct")
             if None in (conc, wt, br) or wt == 0 or br == 0 or moisture is None:
@@ -1861,11 +2088,11 @@ def worked_formula_lines(
                 )
             ]
 
-        if test_key == "bn_carbohydrate":
-            moisture = ctx.get("bn_moisture")
-            protein = ctx.get("bn_protein")
-            fat = ctx.get("bn_total_fat")
-            ash = ctx.get("bn_total_ash")
+        if test_key == "carbohydrate":
+            moisture = ctx.get("moisture")
+            protein = ctx.get("protein")
+            fat = ctx.get("total_fat")
+            ash = ctx.get("total_ash_wet")
             for key, val in (
                 ("moisture_pct", moisture),
                 ("protein_pct", protein),
@@ -1891,10 +2118,10 @@ def worked_formula_lines(
                 f"= {ans or _fmt_num(worked, 2)}"
             ]
 
-        if test_key == "bn_calories":
-            protein = ctx.get("bn_protein")
-            carb = ctx.get("bn_carbohydrate")
-            fat = ctx.get("bn_total_fat")
+        if test_key == "calories":
+            protein = ctx.get("protein")
+            carb = ctx.get("carbohydrate")
+            fat = ctx.get("total_fat")
             if protein is None:
                 protein = _input_num(inputs, "protein_pct")
             if carb is None:
@@ -2842,7 +3069,7 @@ def _normalize_food_protocol_visual_layout(doc: Document) -> None:
 
 
 def _normalize_jaggery_summary_headers(doc: Document, sample: SampleRecord) -> None:
-    if normalize_category(sample.category) == CATEGORY_WATER or _is_nutrition_sample(
+    if normalize_category(sample.category) == CATEGORY_WATER or _is_food_protocol(
         sample
     ):
         return
@@ -2949,38 +3176,93 @@ def _water_micro_observation_reference_table():
     return ref.tables[2]
 
 
-def _normalize_water_protocol_table_widths(doc: Document) -> None:
-    """Lock tblGrid/tcW to water + micro reference templates (post-prune)."""
+def _water_reference_document() -> Document | None:
     if not WATER_TEMPLATE_PATH.exists():
+        return None
+    return Document(str(WATER_TEMPLATE_PATH))
+
+
+def _sync_water_table_from_reference(table: Table, ref_table: Table) -> None:
+    """Copy tblGrid, tblW, and tblInd from a reference water template table."""
+    if len(table.columns) != len(ref_table.columns):
         return
-    ref = Document(str(WATER_TEMPLATE_PATH))
-    page1_ref = ref.tables[0] if ref.tables else None
-    summary_ref = ref.tables[1] if len(ref.tables) > 1 else None
-    worksheet_ref = _water_template_worksheet_reference_table()
-    micro_obs_ref = _water_micro_observation_reference_table()
+    _replace_table_grid_from_reference(table, ref_table)
+    _copy_table_layout_from_reference(table, ref_table)
 
-    if doc.tables:
-        t0 = doc.tables[0]
-        if page1_ref is not None and len(t0.columns) == len(page1_ref.columns):
-            _replace_table_grid_from_reference(t0, page1_ref)
-    if len(doc.tables) >= 2 and summary_ref is not None:
+
+def _water_worksheet_ref_table_for_doc_table(
+    doc: Document,
+    table: Table,
+) -> Table | None:
+    """Pick the matching reference worksheet table by section title or shape."""
+    ref = _water_reference_document()
+    if ref is None:
+        return None
+    if (
+        _is_worksheet_table(table)
+        and len(table.columns) == 4
+        and WATER_REF_PHYSICAL_TABLE_INDEX < len(ref.tables)
+    ):
+        return ref.tables[WATER_REF_PHYSICAL_TABLE_INDEX]
+
+    title_para = _section_title_paragraph_for_table(doc, table)
+    title_text = (title_para.text or "").upper() if title_para else ""
+    if not title_text:
+        hdr = table_text(table).upper()
+        title_text = hdr
+
+    for patterns, ref_idx in WATER_SECTION_TITLE_REF_TABLE:
+        if any(p in title_text for p in patterns):
+            if ref_idx < len(ref.tables):
+                return ref.tables[ref_idx]
+
+    if _is_worksheet_table(table) and len(table.columns) == 3:
+        for ref_idx in WATER_REF_WORKSHEET_3COL_INDICES:
+            if ref_idx < len(ref.tables) and len(ref.tables[ref_idx].columns) == 3:
+                return ref.tables[ref_idx]
+    return None
+
+
+def _sync_water_body_tables_from_reference(doc: Document) -> None:
+    """Align water body tables with reference/Water protocol 2025.docx (grids/indents only)."""
+    ref = _water_reference_document()
+    if ref is None:
+        return
+
+    if doc.tables and ref.tables:
+        if len(doc.tables[0].columns) == len(ref.tables[0].columns):
+            _sync_water_table_from_reference(doc.tables[0], ref.tables[0])
+
+    if len(doc.tables) >= 2 and len(ref.tables) >= 2:
         summary = doc.tables[1]
-        if len(summary.columns) == len(summary_ref.columns):
-            from services.docx_layout import replace_table_grid_columns
+        if len(summary.columns) == len(ref.tables[1].columns):
+            _sync_water_table_from_reference(summary, ref.tables[1])
 
-            widths = _table_grid_col_twips(summary_ref)
-            if widths:
-                replace_table_grid_columns(summary, widths)
-
+    repeat_iter = iter(WATER_REF_REPEAT_HEADER_INDICES)
     for table in doc.tables:
+        if table is doc.tables[0] or (len(doc.tables) >= 2 and table is doc.tables[1]):
+            continue
         if _is_water_micro_observation_table(table):
+            micro_obs_ref = _water_micro_observation_reference_table()
             if micro_obs_ref is not None and len(table.columns) == len(
                 micro_obs_ref.columns
             ):
-                _replace_table_grid_from_reference(table, micro_obs_ref)
-        elif _is_worksheet_table(table) and worksheet_ref is not None:
-            if len(table.columns) == len(worksheet_ref.columns):
-                _replace_table_grid_from_reference(table, worksheet_ref)
+                _sync_water_table_from_reference(table, micro_obs_ref)
+            continue
+        if _is_repeat_protocol_header_table(table):
+            ref_idx = next(repeat_iter, None)
+            if ref_idx is not None and ref_idx < len(ref.tables):
+                if len(table.columns) == len(ref.tables[ref_idx].columns):
+                    _sync_water_table_from_reference(table, ref.tables[ref_idx])
+            continue
+        ref_ws = _water_worksheet_ref_table_for_doc_table(doc, table)
+        if ref_ws is not None:
+            _sync_water_table_from_reference(table, ref_ws)
+
+
+def _normalize_water_protocol_table_widths(doc: Document) -> None:
+    """Deprecated uniform widths — use reference sync instead."""
+    _sync_water_body_tables_from_reference(doc)
 
 
 def _style_water_page1_metadata(table) -> None:
@@ -3052,7 +3334,7 @@ def _style_water_worksheet_table(table) -> None:
     for row in table.rows[1:]:
         if not row.cells:
             continue
-        set_cell_paragraph_alignment(row.cells[0], WD_ALIGN_PARAGRAPH.LEFT)
+        set_cell_paragraph_alignment(row.cells[0], WD_ALIGN_PARAGRAPH.CENTER)
         if len(row.cells) > 1:
             set_cell_paragraph_alignment(row.cells[1], WD_ALIGN_PARAGRAPH.LEFT)
         if len(row.cells) > 2:
@@ -3086,39 +3368,20 @@ def _style_water_observation_table(table) -> None:
 
 
 def _apply_water_protocol_visual_design(doc: Document) -> None:
-    """Executive styling for water protocols (metadata, summary, worksheets)."""
-    _normalize_water_protocol_table_widths(doc)
-    if doc.tables:
-        _style_water_page1_metadata(doc.tables[0])
-    if len(doc.tables) >= 2:
-        _style_water_summary_table(doc.tables[1])
-    for table in doc.tables:
-        if _is_worksheet_table(table):
-            _style_water_worksheet_table(table)
-        elif _is_water_micro_observation_table(table):
-            _style_water_observation_table(table)
+    """Preserve template body styling — sync table geometry from reference only."""
+    _sync_water_body_tables_from_reference(doc)
 
 
 def _style_water_footer_tables(doc: Document) -> None:
-    from services.docx_layout import apply_subtle_table_borders
-
+    """Sync footer table column geometry from water template (no font/border overrides)."""
     footer_ref = _water_template_footer_table()
+    if footer_ref is None:
+        return
     for section in doc.sections:
         for table in section.footer.tables:
-            if footer_ref is not None and len(table.columns) == len(
-                footer_ref.columns
-            ):
+            if len(table.columns) == len(footer_ref.columns):
                 _replace_table_grid_from_reference(table, footer_ref)
                 _copy_table_layout_from_reference(table, footer_ref)
-            apply_subtle_table_borders(table, color=WATER_BORDER_COLOR, sz=2)
-            _apply_worksheet_cell_padding(table)
-            label_name, label_size = WATER_TABLE_HEADER_FONT
-            data_name, data_size = WATER_TABLE_DATA_FONT
-            for row in table.rows:
-                if row.cells:
-                    _apply_cell_font(row.cells[0], label_name, label_size, bold=True)
-                if len(row.cells) > 1:
-                    _apply_cell_font(row.cells[1], data_name, data_size)
 
 
 def _split_worked_formula_line(worked_line: str) -> tuple[str, str]:
@@ -3129,9 +3392,67 @@ def _split_worked_formula_line(worked_line: str) -> tuple[str, str]:
     return lhs.strip(), rhs.strip()
 
 
+def _set_water_tc_width_twips(tc, width_twips: int) -> None:
+    tc_pr = tc.get_or_add_tcPr()
+    tc_w = tc_pr.find(qn("w:tcW"))
+    if tc_w is None:
+        tc_w = OxmlElement("w:tcW")
+        tc_pr.append(tc_w)
+    tc_w.set(qn("w:w"), str(width_twips))
+    tc_w.set(qn("w:type"), "dxa")
+
+
+def _split_water_worksheet_sr_description(row, sr_label: str = "") -> None:
+    """Split horizontally merged Sr.No + Description cells on water worksheets."""
+    if len(row.cells) < 2:
+        return
+    if row.cells[0]._tc is not row.cells[1]._tc:
+        return
+    tc0 = row.cells[0]._tc
+    tr = tc0.getparent()
+    if tr is None:
+        return
+
+    tc_pr = tc0.get_or_add_tcPr()
+    grid_span = tc_pr.find(qn("w:gridSpan"))
+    if grid_span is not None:
+        tc_pr.remove(grid_span)
+    col_widths = list(WATER_WORKSHEET_COL_WIDTHS_TWIPS)
+    parent_table = getattr(row, "_parent", None)
+    if parent_table is not None:
+        grid_w = _table_grid_col_twips(parent_table)
+        if len(grid_w) >= 2:
+            col_widths = grid_w
+    _set_water_tc_width_twips(tc0, col_widths[0])
+
+    new_tc = OxmlElement("w:tc")
+    new_tc_pr = OxmlElement("w:tcPr")
+    new_tc.append(new_tc_pr)
+    _set_water_tc_width_twips(new_tc, col_widths[1])
+    new_tc.append(OxmlElement("w:p"))
+
+    insert_at = list(tr).index(tc0) + 1
+    tr.insert(insert_at, new_tc)
+
+    if sr_label:
+        _set_cell(row.cells[0], sr_label)
+    else:
+        sr_text = (_cell_text(row.cells[0]) or "").strip().split("\n", 1)[0].strip()
+        if sr_text and len(sr_text) <= 8:
+            _set_cell(row.cells[0], sr_text)
+
+
+def _ensure_water_worksheet_table_grid(table, ref_table: Table | None = None) -> None:
+    if ref_table is not None and len(table.columns) == len(ref_table.columns):
+        _sync_water_table_from_reference(table, ref_table)
+        return
+    ref = _water_template_worksheet_reference_table()
+    if ref is not None and len(table.columns) == len(ref.columns):
+        _sync_water_table_from_reference(table, ref)
+
+
 def _set_water_calculation_cell(
     row,
-    reading_col: int,
     symbolic: str,
     worked_line: str,
     answer: str,
@@ -3139,36 +3460,66 @@ def _set_water_calculation_cell(
 ) -> None:
     from services.docx_layout import CellBlock, set_cell_multiblock, set_cell_paragraph_alignment
 
-    if reading_col >= len(row.cells):
+    description_col = 1
+    reading_col = 2
+    if description_col >= len(row.cells) or reading_col >= len(row.cells):
         return
+    _split_water_worksheet_sr_description(row)
     subst, result_tail = _split_worked_formula_line(worked_line)
     final = (answer or result_tail or "").strip()
-    blocks: list[CellBlock] = []
+    if final and unit:
+        final = _suffix_unit(final, unit) or final
+
+    desc_blocks: list[CellBlock] = []
+    if symbolic:
+        desc_blocks.append(
+            {
+                "text": symbolic,
+                "font_name": WATER_BODY_FONT,
+                "size_pt": WATER_TABLE_DATA_FONT[1],
+                "align": WD_ALIGN_PARAGRAPH.LEFT,
+                "space_after_pt": 2,
+            }
+        )
     if subst:
-        blocks.append(
+        desc_blocks.append(
             {
                 "text": subst,
                 "font_name": WATER_BODY_FONT,
                 "size_pt": WATER_TABLE_DATA_FONT[1],
                 "align": WD_ALIGN_PARAGRAPH.LEFT,
-                "space_after_pt": 4,
+                "space_after_pt": 2,
             }
         )
+    if desc_blocks:
+        set_cell_multiblock(row.cells[description_col], desc_blocks)
+    elif symbolic or subst:
+        _set_cell(row.cells[description_col], symbolic or subst)
+
     if final:
-        blocks.append(
-            {
-                "text": final,
-                "font_name": WATER_BODY_FONT,
-                "size_pt": WATER_TABLE_DATA_FONT[1],
-                "bold": True,
-                "align": WD_ALIGN_PARAGRAPH.RIGHT,
-            }
+        set_cell_multiblock(
+            row.cells[reading_col],
+            [
+                {
+                    "text": final,
+                    "font_name": WATER_BODY_FONT,
+                    "size_pt": WATER_TABLE_DATA_FONT[1],
+                    "bold": True,
+                    "align": WD_ALIGN_PARAGRAPH.CENTER,
+                    "space_after_pt": 2,
+                }
+            ],
         )
-    set_cell_multiblock(row.cells[reading_col], blocks)
+
     if row.cells:
-        set_cell_paragraph_alignment(row.cells[0], WD_ALIGN_PARAGRAPH.LEFT)
+        set_cell_paragraph_alignment(row.cells[0], WD_ALIGN_PARAGRAPH.CENTER)
     for cell in row.cells:
         for para in cell.paragraphs:
+            _set_paragraph_cell_spacing(
+                para,
+                before=_WATER_STRUCT_SPACING_TWIPS,
+                after=_WATER_STRUCT_SPACING_TWIPS,
+            )
             if (para.text or "").strip():
                 _set_paragraph_keep_with_next(para)
                 _set_paragraph_keep_lines(para)
@@ -3186,6 +3537,42 @@ def _apply_water_formula_row_layout(table, row_indices: list[int]) -> None:
                 if (para.text or "").strip():
                     _set_paragraph_keep_with_next(para)
                     _set_paragraph_keep_lines(para)
+
+
+def _water_formula_row_indices_in_table(table) -> list[int]:
+    """Detect filled calculation rows on a 3-column water worksheet."""
+    indices: list[int] = []
+    for row_idx, row in enumerate(table.rows):
+        if row_idx == 0 or len(row.cells) < 3:
+            continue
+        if row.cells[0]._tc is row.cells[1]._tc:
+            continue
+        desc = _cell_text(row.cells[1]).strip()
+        reading = _cell_text(row.cells[2]).strip()
+        if desc or reading:
+            indices.append(row_idx)
+    return indices
+
+
+def _apply_water_observation_worksheet_layout(doc: Document) -> None:
+    """Re-apply cantSplit and keep-together chains on chemical worksheets after finalize."""
+    for title, table, is_appearance in _iter_observation_worksheet_tables(doc):
+        if is_appearance:
+            continue
+        for row in table.rows:
+            _set_row_cant_split(row)
+
+        formula_rows = _water_formula_row_indices_in_table(table)
+        if formula_rows:
+            _apply_water_formula_row_layout(table, formula_rows)
+
+        chain: list[Paragraph] = []
+        if title is not None:
+            chain.append(title)
+        chain.extend(_paragraphs_in_table(table))
+        if chain:
+            _chain_keep_with_next(chain)
+            _set_paragraph_keep_lines(chain[-1])
 
 
 def _water_signature_reference_layout() -> list[Any]:
@@ -3348,58 +3735,56 @@ def _append_water_micro_final_page(
     header: ProtocolHeader,
     by_key: dict[str, TestResultRow],
 ) -> Table | None:
-    """Last page: micro reference header + observation table + signatures."""
-    doc.add_page_break()
-    anchor = doc.paragraphs[-1]._element
-    insert_after = anchor
-    observation_table: Table | None = None
-
+    """Append micro appendix body cloned from the potability micro reference."""
     micro_ref = _water_micro_appendix_reference_document()
-    if micro_ref is not None and len(micro_ref.tables) >= 3:
-        for table_index in (0, 1):
-            new_tbl = deepcopy(micro_ref.tables[table_index]._tbl)
-            insert_after.addnext(new_tbl)
-            insert_after = new_tbl
-            meta = Table(new_tbl, doc)
-            _fill_water_micro_appendix_metadata_table(
-                meta, table_index, sample, header
-            )
-        if len(micro_ref.paragraphs) > 2:
-            obs_title = deepcopy(micro_ref.paragraphs[2]._p)
-            insert_after.addnext(obs_title)
-            insert_after = obs_title
-        new_tbl = deepcopy(micro_ref.tables[2]._tbl)
+    if micro_ref is None:
+        return None
+
+    doc.add_page_break()
+    micro_section = doc.add_section(WD_SECTION.NEW_PAGE)
+    micro_section.header.is_linked_to_previous = True
+    micro_section.footer.is_linked_to_previous = True
+    _copy_section_margins_from_reference(micro_section, micro_ref.sections[0])
+
+    insert_after = doc.element.body[-1]
+    observation_table: Table | None = None
+    signature_paragraphs: list[Paragraph] = []
+
+    for table_index in (0, 1):
+        if table_index >= len(micro_ref.tables):
+            break
+        new_tbl = deepcopy(micro_ref.tables[table_index]._tbl)
         insert_after.addnext(new_tbl)
         insert_after = new_tbl
-        observation_table = Table(new_tbl, doc)
-    else:
-        identity = doc.add_paragraph()
-        identity.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        run = identity.add_run(
-            f"Lab Code No\t{(sample.lab_code or sample.sample_code or '').strip()}\t"
-            f"Date of Analysis:\t{_analysis_date_display(header)}"
+        cloned = Table(new_tbl, doc)
+        _fill_water_micro_appendix_metadata_table(
+            cloned, table_index, sample, header
         )
-        _apply_run_font(run, *WATER_PROTOCOL_HEADER_FONT)
-        insert_after = identity._element
-        title = doc.add_paragraph()
-        title_run = title.add_run("Observation Table:")
-        _apply_run_font(title_run, *WATER_RESULT_TITLE_FONT, bold=True)
-        insert_after = title._element
-        observation_table = doc.add_table(
-            rows=1 + len(WATER_MICRO_OBSERVATION_ROWS), cols=4
-        )
-        insert_after = observation_table._tbl
+
+    if len(micro_ref.paragraphs) > 2:
+        obs_title = deepcopy(micro_ref.paragraphs[2]._p)
+        insert_after.addnext(obs_title)
+        insert_after = obs_title
+
+    if len(micro_ref.tables) >= 3:
+        new_obs = deepcopy(micro_ref.tables[2]._tbl)
+        insert_after.addnext(new_obs)
+        insert_after = new_obs
+        observation_table = Table(new_obs, doc)
+
+    for para_index in (4, 5, 6):
+        if para_index >= len(micro_ref.paragraphs):
+            break
+        sig_el = deepcopy(micro_ref.paragraphs[para_index]._p)
+        insert_after.addnext(sig_el)
+        insert_after = sig_el
+        signature_paragraphs.append(Paragraph(sig_el, doc))
 
     if observation_table is not None:
         _fill_water_micro_observation_table_rows(observation_table, by_key)
-        micro_obs_ref = _water_micro_observation_reference_table()
-        if micro_obs_ref is not None and len(observation_table.columns) == len(
-            micro_obs_ref.columns
-        ):
-            _replace_table_grid_from_reference(observation_table, micro_obs_ref)
-        _style_water_observation_table(observation_table)
-        _insert_water_signature_paragraphs_after(
-            doc, observation_table._tbl, sample, header
+    if signature_paragraphs:
+        _fill_water_micro_signature_paragraphs(
+            doc, signature_paragraphs, sample, header
         )
     return observation_table
 
@@ -3419,6 +3804,7 @@ def _disclaimer_paragraph_chain(doc: Document) -> list[Paragraph]:
 
 def _apply_water_final_page_keep_together(doc: Document, *, has_micro: bool) -> None:
     chain: list[Paragraph] = []
+
     if has_micro:
         micro_table = None
         for table in doc.tables:
@@ -3429,10 +3815,7 @@ def _apply_water_final_page_keep_together(doc: Document, *, has_micro: bool) -> 
             prev = micro_table._tbl.getprevious()
             while prev is not None:
                 if prev.tag.endswith("tbl"):
-                    meta = Table(prev, doc)
-                    for row in meta.rows:
-                        _set_row_cant_split(row)
-                    prefix = _paragraphs_in_table(meta) + prefix
+                    prefix = _paragraphs_in_table(Table(prev, doc)) + prefix
                 elif prev.tag.endswith("p"):
                     para = Paragraph(prev, doc)
                     if _paragraph_is_page_break_only(prev):
@@ -3447,33 +3830,31 @@ def _apply_water_final_page_keep_together(doc: Document, *, has_micro: bool) -> 
             chain.extend(_paragraphs_in_table(micro_table))
             next_el = micro_table._tbl.getnext()
             while next_el is not None:
-                if next_el.tag.endswith("tbl"):
-                    break
                 if next_el.tag.endswith("p"):
                     para = Paragraph(next_el, doc)
                     text = (para.text or "").strip()
-                    if not text:
-                        next_el = next_el.getnext()
-                        continue
                     if text.lower().startswith("disclaimer"):
-                        chain.extend(_disclaimer_paragraph_chain(doc))
                         break
-                    if _is_body_signature_paragraph(text):
+                    if text:
                         chain.append(para)
+                elif next_el.tag.endswith("tbl"):
+                    break
                 next_el = next_el.getnext()
-        if not any(
-            (p.text or "").strip().lower().startswith("disclaimer") for p in chain
-        ):
-            chain.extend(_disclaimer_paragraph_chain(doc))
     else:
         blocks = _iter_observation_worksheet_tables(doc)
         if blocks:
             _title, last_table, _app = blocks[-1]
             chain.extend(_tail_formula_paragraphs_after_table(doc, last_table._tbl))
-        for para in doc.paragraphs:
-            if _is_body_signature_paragraph(para.text or ""):
-                chain.append(para)
-        chain.extend(_disclaimer_paragraph_chain(doc))
+            sig_after = last_table._tbl.getnext()
+            while sig_after is not None and sig_after.tag.endswith("p"):
+                para = Paragraph(sig_after, doc)
+                if _is_body_signature_paragraph(para.text or ""):
+                    chain.append(para)
+                elif (para.text or "").strip():
+                    break
+                sig_after = sig_after.getnext()
+
+    chain.extend(_disclaimer_paragraph_chain(doc))
 
     if chain:
         _chain_keep_with_next(chain)
@@ -3488,15 +3869,16 @@ def _finalize_water_protocol_doc(
     by_key: dict[str, TestResultRow],
 ) -> None:
     has_micro = _water_sample_includes_micro(sample)
-    _apply_protocol_table_borders(doc, water=True)
-    _apply_water_protocol_visual_design(doc)
+    _sync_water_body_tables_from_reference(doc)
+    _fill_water_body_signature_paragraphs(doc, sample, header)
+    _apply_cant_split_all_water_body_tables(doc)
     if has_micro:
         _append_water_micro_final_page(doc, sample, header, by_key)
-    else:
-        _apply_water_body_signatures(doc, sample, header)
+        _apply_cant_split_all_water_body_tables(doc)
     _append_water_protocol_disclaimer(doc, header)
     _apply_water_final_page_keep_together(doc, has_micro=has_micro)
     _style_water_footer_tables(doc)
+    _apply_water_observation_worksheet_layout(doc)
 
 
 def _append_water_protocol_disclaimer(doc: Document, header: ProtocolHeader) -> None:
@@ -4044,7 +4426,7 @@ def _keys_for_formulas(
     """Only tests with saved results get worksheet formula/readings fill."""
     formulas = _worksheet_formulas_for(sample)
     keys = {k for k in by_key if k in formulas and k in TEST_CATALOG}
-    if _is_nutrition_sample(sample):
+    if _is_food_protocol(sample):
         keys |= {
             k
             for k in by_key
@@ -4182,12 +4564,97 @@ def _rebuild_summary_table(
             _set_cell(cells[3], result)
 
 
+def _remove_water_signature_paragraphs_after_table(doc: Document, table: Table) -> None:
+    """Remove template Analyzed By blocks below a worksheet being pruned."""
+    next_el = table._tbl.getnext()
+    while next_el is not None:
+        if next_el.tag.endswith("tbl"):
+            break
+        if next_el.tag.endswith("p"):
+            para = Paragraph(next_el, doc)
+            if _is_body_signature_paragraph(para.text or ""):
+                to_remove = next_el
+                next_el = next_el.getnext()
+                parent = to_remove.getparent()
+                if parent is not None:
+                    parent.remove(to_remove)
+                continue
+        next_el = next_el.getnext()
+
+
+def _remove_repeat_header_before_table(doc: Document, table: Table) -> None:
+    prev = table._tbl.getprevious()
+    while prev is not None and prev.tag.endswith("p"):
+        para = Paragraph(prev, doc)
+        if not (para.text or "").strip() and not _paragraph_is_page_break_only(prev):
+            prev = prev.getprevious()
+            continue
+        if (para.text or "").strip() and not _paragraph_is_page_break_only(prev):
+            break
+        prev = prev.getprevious()
+    if prev is not None and prev.tag.endswith("tbl"):
+        prev_table = Table(prev, doc)
+        if _is_repeat_protocol_header_table(prev_table):
+            _delete_table(prev_table)
+
+
+def _fill_water_body_signature_paragraphs(
+    doc: Document,
+    sample: SampleRecord,
+    header: ProtocolHeader,
+) -> None:
+    """Fill existing template Analyzed By / Name / Dated signature paragraph blocks."""
+    analyst = _protocol_issued_to(sample, header)
+    date_str = _analysis_date_display(header)
+    paras = list(doc.paragraphs)
+    idx = 0
+    while idx < len(paras):
+        text = (paras[idx].text or "").strip()
+        if not text.lower().startswith("analyzed by"):
+            idx += 1
+            continue
+        _set_paragraph_text(paras[idx], "Analyzed By:")
+        if idx + 1 < len(paras):
+            name_para = paras[idx + 1]
+            existing = (name_para.text or "").strip()
+            if existing.lower().startswith("name"):
+                _set_paragraph_text(name_para, f"Name : {analyst or 'Name'}")
+            else:
+                _set_paragraph_text(name_para, analyst or "Name")
+        if idx + 2 < len(paras):
+            date_para = paras[idx + 2]
+            existing = (date_para.text or "").strip()
+            if "dated" in existing.lower() or "signature" in existing.lower():
+                suffix = date_str or "Dated signature :"
+                _set_paragraph_text(date_para, suffix)
+        idx += 3
+
+
+def _copy_section_margins_from_reference(target, ref_section) -> None:
+    target.left_margin = ref_section.left_margin
+    target.right_margin = ref_section.right_margin
+    target.top_margin = ref_section.top_margin
+    target.bottom_margin = ref_section.bottom_margin
+
+
+def _fill_water_micro_signature_paragraphs(
+    doc: Document,
+    signature_paragraphs: list[Paragraph],
+    sample: SampleRecord,
+    header: ProtocolHeader,
+) -> None:
+    lines = _water_signature_line_texts(sample, header)
+    for para, line in zip(signature_paragraphs, lines):
+        _set_paragraph_text(para, line)
+
+
 def _prune_worksheet_tables(
     doc: Document,
     blocks: list[tuple[list[int], list[str], list[str]]],
     conducted: set[str],
     *,
     keep_appearance_block: bool = False,
+    water: bool = False,
 ) -> None:
     """Drop worksheet tables (and section titles) for tests that were not conducted."""
     blocks_to_remove: list[tuple[list[int], list[str], list[str]]] = []
@@ -4218,6 +4685,9 @@ def _prune_worksheet_tables(
             if para:
                 _delete_paragraph(para)
         for table in reversed(tables_in_block):
+            if water:
+                _remove_water_signature_paragraphs_after_table(doc, table)
+                _remove_repeat_header_before_table(doc, table)
             _delete_table(table)
 
 
@@ -4408,11 +4878,11 @@ def _fill_nutrition_sugar_formula_row(
     if not paras:
         return
 
-    if "bn_total_sugar" in by_key:
-        res = by_key["bn_total_sugar"]
+    if "total_sugar" in by_key:
+        res = by_key["total_sugar"]
         inputs = res.inputs or {}
         worked = worked_formula_lines(
-            "bn_total_sugar", inputs, ctx, res.result_value or ""
+            "total_sugar", inputs, ctx, res.result_value or ""
         )
         line = "\n".join(worked) if worked else ""
         ans = _answer_text(res)
@@ -4421,11 +4891,11 @@ def _fill_nutrition_sugar_formula_row(
         if len(paras) > 2:
             _set_paragraph_text(paras[2], line)
 
-    if "bn_added_sugar" in by_key:
-        res = by_key["bn_added_sugar"]
+    if "added_sugar" in by_key:
+        res = by_key["added_sugar"]
         inputs = res.inputs or {}
         worked = worked_formula_lines(
-            "bn_added_sugar", inputs, ctx, res.result_value or ""
+            "added_sugar", inputs, ctx, res.result_value or ""
         )
         line = "\n".join(worked) if worked else ""
         ans = _answer_text(res)
@@ -4448,11 +4918,11 @@ def _fill_nutrition_paragraph_formulas(
 
     Template stores these formulas as body paragraphs between worksheet tables.
     """
-    if "bn_protein" in by_key:
-        res = by_key["bn_protein"]
+    if "protein" in by_key:
+        res = by_key["protein"]
         inputs = res.inputs or {}
         worked = worked_formula_lines(
-            "bn_protein", inputs, ctx, res.result_value or ""
+            "protein", inputs, ctx, res.result_value or ""
         )
         if worked:
             for para in doc.paragraphs:
@@ -4464,30 +4934,34 @@ def _fill_nutrition_paragraph_formulas(
                     or "normality of hcl" in lower
                 ):
                     _set_paragraph_text(para, worked[0])
+                    _set_paragraph_keep_lines(para)
                     break
             for para in doc.paragraphs:
                 text = para.text or ""
                 if text.strip().lower().startswith("total protein") and len(worked) > 1:
-                    _set_paragraph_text(para, f"{text.strip()}\n{worked[1]}")
+                    para_text = f"{text.strip()}\n{worked[1]}"
+                    _set_paragraph_text(para, para_text)
+                    _set_paragraph_keep_lines(para)
                     break
 
-    if "bn_carbohydrate" in by_key:
-        res = by_key["bn_carbohydrate"]
+    if "carbohydrate" in by_key:
+        res = by_key["carbohydrate"]
         worked = worked_formula_lines(
-            "bn_carbohydrate", res.inputs or {}, ctx, res.result_value or ""
+            "carbohydrate", res.inputs or {}, ctx, res.result_value or ""
         )
         if worked:
             for para in doc.paragraphs:
                 text = para.text or ""
                 if "moisture + ash + fat + protein" in text.lower():
-                    symbolic = nutrition_formula_display("bn_carbohydrate")
+                    symbolic = food_formula_display("carbohydrate")
                     _set_paragraph_text(para, f"{symbolic}\n{worked[0]}")
+                    _set_paragraph_keep_lines(para)
                     break
 
-    if "bn_calories" in by_key:
-        res = by_key["bn_calories"]
+    if "calories" in by_key:
+        res = by_key["calories"]
         worked = worked_formula_lines(
-            "bn_calories", res.inputs or {}, ctx, res.result_value or ""
+            "calories", res.inputs or {}, ctx, res.result_value or ""
         )
         if worked:
             for para in doc.paragraphs:
@@ -4496,8 +4970,9 @@ def _fill_nutrition_paragraph_formulas(
                 if "(protein + carbohydrate)" in lower or (
                     "protein" in lower and "carbohydrate" in lower and "x 4" in lower
                 ):
-                    symbolic = nutrition_formula_display("bn_calories")
+                    symbolic = food_formula_display("calories")
                     _set_paragraph_text(para, f"{symbolic}\n{worked[0]}")
+                    _set_paragraph_keep_lines(para)
                     break
 
 
@@ -4526,147 +5001,253 @@ def _fill_worksheet_result_cells(
         _set_cell(row.cells[col_idx], value)
 
 
+_FOOD_SUGAR_READING_SKIP_KEYS = frozenset(
+    {
+        "invert_sugar",
+        "reducing_sugar",
+        "added_sugar",
+        "total_sugar",
+    }
+)
+
+
+def resolve_food_worksheet_table(
+    doc: Document,
+    binding: WorksheetBinding,
+    tables: list[Table],
+) -> Table | None:
+    """Locate a food worksheet table using body anchors and optional section title."""
+    if binding.section_title_patterns:
+        for table in doc.tables:
+            if not any(
+                anchor.lower() in table_text(table).lower()
+                for anchor in binding.table_anchors
+            ):
+                continue
+            title_para = _section_title_paragraph_for_table(doc, table)
+            if title_para is None:
+                continue
+            title_upper = (title_para.text or "").upper()
+            if any(pat in title_upper for pat in binding.section_title_patterns):
+                return table
+    return resolve_binding_table(doc, binding, tables)
+
+
+def _fill_food_sugar_readings(
+    doc: Document,
+    tables: list[Table],
+    by_key: dict[str, TestResultRow],
+    keys: set[str],
+    *,
+    added_total: bool = False,
+    fssai: bool = False,
+) -> None:
+    if added_total:
+        if not keys & NUTRITION_SUGAR_TEST_KEYS:
+            return
+        reading_specs = NUTRITION_SUGAR_READINGS
+        extra_candidates = ("added_sugar", "total_sugar")
+        table = find_sugar_worksheet_table(doc, tables, nutrition=True)
+    elif fssai:
+        if not keys & JAGGERY_SUGAR_TEST_KEYS:
+            return
+        reading_specs = JAGGERY_SUGAR_READINGS
+        extra_candidates = ("invert_sugar", "reducing_sugar")
+        table = find_sugar_worksheet_table(doc, tables, fssai=True)
+    else:
+        return
+    if table is None:
+        return
+
+    for row_idx, prefer_key, input_key in reading_specs:
+        if row_idx >= len(table.rows) or len(table.rows[row_idx].cells) < 3:
+            continue
+        res = None
+        used_key = prefer_key
+        for candidate in (prefer_key, *extra_candidates):
+            candidate_res = by_key.get(candidate)
+            if not candidate_res:
+                continue
+            merged = candidate_res.inputs or {}
+            primary = primary_inputs(merged)
+            recalc = recalc_inputs(merged)
+            has_val = (
+                primary.get(input_key) is not None
+                or recalc.get(input_key) is not None
+            )
+            if not has_val and input_key == "sample_wt":
+                has_val = (
+                    primary.get("sample_wt") is not None
+                    or recalc.get("sample_wt") is not None
+                )
+            if has_val:
+                res = candidate_res
+                used_key = candidate
+                break
+        if res is None:
+            continue
+        _fill_input_reading_cells(
+            table.rows[row_idx], 2, res.inputs or {}, used_key, input_key
+        )
+
+
+def _fill_nutrition_protein_normality_readings(
+    doc: Document,
+    tables: list[Table],
+    sample: SampleRecord,
+    by_key: dict[str, TestResultRow],
+) -> None:
+    if "protein" not in by_key:
+        return
+    bindings = food_worksheet_bindings_for_sample(sample)
+    binding = bindings.get("protein")
+    if binding is None:
+        return
+    table = resolve_food_worksheet_table(doc, binding, tables)
+    if table is None:
+        return
+    res = by_key["protein"]
+    inputs = res.inputs or {}
+    titrant = protein_titrant_from(inputs)
+    norm_key = protein_normality_key(titrant)
+    norm_row = 2 if titrant == "NaOH" else 3
+    if norm_row < len(table.rows) and len(table.rows[norm_row].cells) > 1:
+        _fill_input_reading_cells(
+            table.rows[norm_row], 1, inputs, "protein", norm_key
+        )
+
+
+def _apply_food_sugar_formula_row(
+    doc: Document,
+    tables: list[Table],
+    sample: SampleRecord,
+    by_key: dict[str, TestResultRow],
+    ctx: dict[str, float],
+) -> None:
+    selected_or_saved = set(sample.selected_test_keys()) | set(by_key.keys())
+    if selected_or_saved & NUTRITION_SUGAR_TEST_KEYS:
+        table = find_sugar_worksheet_table(doc, tables, nutrition=True)
+        if table is not None and SUGAR_FORMULA_ROW_INDEX < len(table.rows):
+            _fill_nutrition_sugar_formula_row(
+                table.rows[SUGAR_FORMULA_ROW_INDEX], by_key, ctx
+            )
+            sugar_row = table.rows[SUGAR_FORMULA_ROW_INDEX]
+            if sugar_row.cells:
+                _chain_nonempty_paragraphs_in_cell(sugar_row.cells[0])
+                if len(sugar_row.cells) >= 3 and sugar_row.cells[0]._tc is not sugar_row.cells[2]._tc:
+                    _chain_nonempty_paragraphs_in_cell(sugar_row.cells[2])
+    if selected_or_saved & JAGGERY_SUGAR_TEST_KEYS:
+        table = find_sugar_worksheet_table(doc, tables, fssai=True)
+        if table is not None and SUGAR_FORMULA_ROW_INDEX < len(table.rows):
+            _fill_sugar_formula_row(table.rows[SUGAR_FORMULA_ROW_INDEX], by_key, ctx)
+            sugar_row = table.rows[SUGAR_FORMULA_ROW_INDEX]
+            if sugar_row.cells:
+                _chain_nonempty_paragraphs_in_cell(sugar_row.cells[0])
+                if len(sugar_row.cells) >= 3 and sugar_row.cells[0]._tc is not sugar_row.cells[2]._tc:
+                    _chain_nonempty_paragraphs_in_cell(sugar_row.cells[2])
+
+
 def _fill_worksheet_readings(
-    tables,
+    doc: Document,
     sample: SampleRecord,
     by_key: dict[str, TestResultRow],
 ) -> None:
     """Write saved input readings into the Readings column."""
+    tables = list(doc.tables)
     is_water = normalize_category(sample.category) == CATEGORY_WATER
-    is_nutrition = _is_nutrition_sample(sample)
+    is_food = _is_food_protocol(sample)
     readings_map = _worksheet_readings_for(sample)
-    # Include selected formula keys AND any saved result that has a readings map
-    # (Jaggery previously only used formula keys; water/nutrition already unioned).
     keys = _keys_for_formulas(sample, by_key)
     keys |= {k for k in by_key if k in readings_map}
+    food_bindings = (
+        food_worksheet_bindings_for_sample(sample) if not is_water else {}
+    )
 
     for test_key in keys:
-        if test_key in ("invert_sugar", "reducing_sugar", "bn_added_sugar", "bn_total_sugar"):
+        if test_key in _FOOD_SUGAR_READING_SKIP_KEYS:
             continue
-        spec = readings_map.get(test_key)
         res = by_key.get(test_key)
-        if not spec or not res:
+        if not res:
             continue
-        t_idx, rows = spec
-        if t_idx >= len(tables):
-            continue
-        table = tables[t_idx]
-        inputs = res.inputs or {}
 
-        if is_water and test_key == "chlorides":
+        if is_water:
+            spec = readings_map.get(test_key)
+            if not spec:
+                continue
+            t_idx, rows = spec
+            if t_idx >= len(tables):
+                continue
+            table = tables[t_idx]
+            inputs = res.inputs or {}
+            if test_key == "chlorides":
+                for row_idx, input_key in rows:
+                    if row_idx >= len(table.rows):
+                        continue
+                    row = table.rows[row_idx]
+                    if len(row.cells) < 2:
+                        continue
+                    _fill_input_reading_cells(row, 1, inputs, test_key, input_key)
+                _fill_water_chloride_readings(table, res)
+                continue
             for row_idx, input_key in rows:
                 if row_idx >= len(table.rows):
                     continue
                 row = table.rows[row_idx]
-                if len(row.cells) < 2:
+                reading_col = (
+                    2
+                    if len(row.cells) >= 3
+                    and test_key in ("ph", "odor", "turbidity", "conductivity")
+                    else 1
+                )
+                if len(row.cells) <= reading_col:
                     continue
-                _fill_input_reading_cells(row, 1, inputs, test_key, input_key)
-            _fill_water_chloride_readings(table, res)
+                primary = primary_inputs(inputs)
+                recalc = recalc_inputs(inputs)
+                if primary.get(input_key) is None and recalc.get(input_key) is None:
+                    continue
+                _fill_input_reading_cells(row, reading_col, inputs, test_key, input_key)
             continue
 
-        for row_idx, input_key in rows:
-            if row_idx >= len(table.rows):
+        binding = food_bindings.get(test_key)
+        if binding is None or not binding.reading_rows:
+            continue
+        table = resolve_food_worksheet_table(doc, binding, tables)
+        if table is None:
+            continue
+        inputs = res.inputs or {}
+        for row_binding in binding.reading_rows:
+            row_idx = resolve_reading_row_index(table, row_binding)
+            if row_idx is None or row_idx >= len(table.rows):
                 continue
             row = table.rows[row_idx]
-            reading_col = 2 if (is_water and len(row.cells) >= 3 and test_key in ("ph", "odor", "turbidity", "conductivity")) else 1
-            if len(row.cells) <= reading_col:
+            if len(row.cells) <= binding.reading_col:
                 continue
             primary = primary_inputs(inputs)
             recalc = recalc_inputs(inputs)
-            if primary.get(input_key) is None and recalc.get(input_key) is None:
+            if (
+                primary.get(row_binding.input_key) is None
+                and recalc.get(row_binding.input_key) is None
+            ):
                 continue
-            _fill_input_reading_cells(row, reading_col, inputs, test_key, input_key)
+            _fill_input_reading_cells(
+                row,
+                binding.reading_col,
+                inputs,
+                test_key,
+                row_binding.input_key,
+            )
 
     if is_water:
         return
 
-    if is_nutrition:
-        if len(tables) > 10 and (
-            "bn_added_sugar" in keys or "bn_total_sugar" in keys
-        ):
-            table = tables[10]
-            for row_idx, prefer_key, input_key in NUTRITION_SUGAR_READINGS:
-                if row_idx >= len(table.rows) or len(table.rows[row_idx].cells) < 3:
-                    continue
-                used_key = prefer_key
-                res = None
-                for candidate in (prefer_key, "bn_added_sugar", "bn_total_sugar"):
-                    candidate_res = by_key.get(candidate)
-                    if not candidate_res:
-                        continue
-                    merged = candidate_res.inputs or {}
-                    primary = primary_inputs(merged)
-                    recalc = recalc_inputs(merged)
-                    has_val = (
-                        primary.get(input_key) is not None
-                        or recalc.get(input_key) is not None
-                    )
-                    if not has_val and input_key == "sample_wt":
-                        has_val = (
-                            primary.get("sample_wt") is not None
-                            or recalc.get("sample_wt") is not None
-                        )
-                    if has_val:
-                        res = candidate_res
-                        used_key = candidate
-                        break
-                if res is None:
-                    continue
-                _fill_input_reading_cells(
-                    table.rows[row_idx], 2, res.inputs or {}, used_key, input_key
-                )
-        if "bn_protein" in by_key and len(tables) > 6:
-            res = by_key["bn_protein"]
-            inputs = res.inputs or {}
-            titrant = protein_titrant_from(inputs)
-            norm_key = protein_normality_key(titrant)
-            table = tables[6]
-            norm_row = 2 if titrant == "NaOH" else 3
-            if norm_row < len(table.rows) and len(table.rows[norm_row].cells) > 1:
-                _fill_input_reading_cells(
-                    table.rows[norm_row], 1, inputs, "bn_protein", norm_key
-                )
-        return
-
-    # Shared sugar readings table (Jaggery only)
-    if len(tables) > 12 and (
-        "invert_sugar" in keys or "reducing_sugar" in keys
-    ):
-        table = tables[12]
-        for row_idx, prefer_key, input_key in SUGAR_READINGS:
-            if row_idx >= len(table.rows) or len(table.rows[row_idx].cells) < 3:
-                continue
-            used_key = prefer_key
-            res = None
-            for candidate in (prefer_key, "invert_sugar", "reducing_sugar"):
-                candidate_res = by_key.get(candidate)
-                if not candidate_res:
-                    continue
-                merged = candidate_res.inputs or {}
-                primary = primary_inputs(merged)
-                recalc = recalc_inputs(merged)
-                has_val = (
-                    primary.get(input_key) is not None
-                    or recalc.get(input_key) is not None
-                )
-                if not has_val and input_key == "sample_wt":
-                    has_val = (
-                        primary.get("sample_wt") is not None
-                        or recalc.get("sample_wt") is not None
-                    )
-                if has_val:
-                    res = candidate_res
-                    used_key = candidate
-                    break
-            if res is None:
-                continue
-            _fill_input_reading_cells(
-                table.rows[row_idx], 2, res.inputs or {}, used_key, input_key
-            )
+    _fill_food_sugar_readings(doc, tables, by_key, keys, added_total=True)
+    _fill_food_sugar_readings(doc, tables, by_key, keys, fssai=True)
+    if "protein" in by_key:
+        _fill_nutrition_protein_normality_readings(doc, tables, sample, by_key)
 
 
 def _fill_worksheet_formulas(
-    tables,
+    doc: Document,
     sample: SampleRecord,
     by_key: dict[str, TestResultRow],
 ) -> None:
@@ -4674,6 +5255,7 @@ def _fill_worksheet_formulas(
     Overwrite worksheet formula rows with symbolic formula + worked line,
     and put the final answer in the % / result cell.
     """
+    tables = list(doc.tables)
     keys = _keys_for_formulas(sample, by_key)
     if not keys:
         return
@@ -4681,29 +5263,18 @@ def _fill_worksheet_formulas(
     ctx = _result_context(by_key)
     formulas_map = _worksheet_formulas_for(sample)
     is_water = normalize_category(sample.category) == CATEGORY_WATER
-    is_nutrition = _is_nutrition_sample(sample)
+    is_food = _is_food_protocol(sample)
+    food_bindings = (
+        food_worksheet_bindings_for_sample(sample) if not is_water else {}
+    )
 
-    if is_nutrition:
-        selected_or_saved = set(sample.selected_test_keys()) | set(by_key.keys())
-        if any(k in selected_or_saved for k in ("bn_added_sugar", "bn_total_sugar")):
-            if len(tables) > 10 and len(tables[10].rows) > 6:
-                _fill_nutrition_sugar_formula_row(tables[10].rows[6], by_key, ctx)
-    elif not is_water:
-        # Sugar table row 6: separate Invert (×100) / Reducing (×10) / Sucrose (×0.95)
-        selected_or_saved = set(sample.selected_test_keys()) | set(by_key.keys())
-        sugar_relevant = any(
-            k in selected_or_saved
-            for k in ("invert_sugar", "reducing_sugar", "sucrose")
-        )
-        if sugar_relevant and len(tables) > 12:
-            table = tables[12]
-            if len(table.rows) > 6:
-                _fill_sugar_formula_row(table.rows[6], by_key, ctx)
+    if not is_water:
+        _apply_food_sugar_formula_row(doc, tables, sample, by_key, ctx)
 
     for test_key in keys:
         if test_key in NUTRITION_PARAGRAPH_FORMULA_TESTS:
             continue
-        if test_key in ("invert_sugar", "reducing_sugar", "bn_added_sugar", "bn_total_sugar"):
+        if test_key in _FOOD_SUGAR_READING_SKIP_KEYS:
             continue
         spec = formulas_map.get(test_key)
         try:
@@ -4711,16 +5282,26 @@ def _fill_worksheet_formulas(
         except KeyError:
             continue
         res = by_key.get(test_key)
-        # Only overwrite worksheet formula/answer rows when a result was saved
         if not spec or not res:
             continue
-        t_idx, row_indices = spec
-        if t_idx >= len(tables):
-            continue
-        table = tables[t_idx]
+
+        if is_water:
+            t_idx, row_indices = spec
+            if t_idx >= len(tables):
+                continue
+            table = tables[t_idx]
+        else:
+            binding = food_bindings.get(test_key)
+            if binding is None or not binding.formula_row_indices:
+                continue
+            table = resolve_food_worksheet_table(doc, binding, tables)
+            if table is None:
+                continue
+            row_indices = list(binding.formula_row_indices)
         display_formula = (
-            nutrition_formula_display(test_key, res.inputs or {})
-            if test_key.startswith("bn_")
+            food_formula_display(test_key, res.inputs or {})
+            if test_key in FOOD_PARAGRAPH_FORMULA_TESTS
+            or test_key in FOOD_FORMULA_DISPLAY
             else test.formula_display
         )
         lines = _formula_lines(display_formula)
@@ -4740,6 +5321,8 @@ def _fill_worksheet_formulas(
             column_sets.append(
                 (recalc, (res.result_value or "").strip(), 2)
             )
+        if is_water:
+            column_sets = column_sets[:1]
 
         for work_inputs, result_value, reading_col in column_sets:
             worked = worked_formula_lines(
@@ -4754,13 +5337,13 @@ def _fill_worksheet_formulas(
                 if not row.cells:
                     continue
                 symbolic = lines[i] if i < len(lines) else display_formula
+                if is_water and test_key in WATER_CHEMICAL_FORMULA_KEYS:
+                    symbolic = _wrap_water_formula_operators(symbolic)
                 existing_desc = _cell_text(row.cells[0]).strip()
-                if not is_nutrition:
-                    _set_cell(row.cells[0], symbolic)
-                else:
+                if is_food:
                     overwrite = not existing_desc
                     ex_lower = existing_desc.lower()
-                    if test_key == "bn_crude_fibre" and (
+                    if test_key == "crude_fibre" and (
                         "fat =" in ex_lower or "fat=" in ex_lower
                     ):
                         overwrite = True
@@ -4768,13 +5351,20 @@ def _fill_worksheet_formulas(
                         overwrite = True
                     if overwrite:
                         _set_cell(row.cells[0], symbolic)
+                elif not is_water:
+                    _set_cell(row.cells[0], symbolic)
 
                 worked_line = worked[i] if i < len(worked) else ""
+                if (
+                    is_water
+                    and test_key in WATER_CHEMICAL_FORMULA_KEYS
+                    and worked_line
+                ):
+                    worked_line = _wrap_water_formula_operators(worked_line)
                 is_final = len(row_indices) == 1 or i == len(row_indices) - 1
                 if is_water:
                     _set_water_calculation_cell(
                         row,
-                        reading_col,
                         symbolic,
                         worked_line,
                         answer if is_final else "",
@@ -4796,6 +5386,13 @@ def _fill_worksheet_formulas(
 
         if is_water:
             _apply_water_formula_row_layout(table, row_indices)
+            ref_doc = _water_reference_document()
+            ref_table = None
+            if ref_doc is not None and t_idx < len(ref_doc.tables):
+                ref_table = ref_doc.tables[t_idx]
+            _ensure_water_worksheet_table_grid(table, ref_table)
+        elif len(row_indices) > 1:
+            _chain_formula_rows_together(table, row_indices)
 
 
 def _fill_jaggery_header_and_summary(
@@ -4843,25 +5440,42 @@ def _fill_water_header_and_summary(
     by_key: dict[str, TestResultRow],
 ) -> None:
     if len(tables) >= 1:
-        t0 = tables[0]
-        if len(t0.rows) >= 1 and len(t0.rows[0].cells) >= 7:
-            cells = t0.rows[0].cells
+        meta = tables[0]
+        if len(meta.rows) >= 4 and len(meta.rows[0].cells) >= 8:
+            cells = meta.rows[0].cells
             _set_cell(cells[1], header.protocol_no or "")
             _set_cell(cells[4], header.issued_to or "")
             _fill_water_issued_by_cell(cells[5], header.issued_by)
-        # Row 2/3 (merged): Label|Label|Value|Value|Label|Label|Value|Value
-        if len(t0.rows) >= 4 and len(t0.rows[2].cells) >= 8:
-            _set_cell(t0.rows[2].cells[0], "Sample Name:")
-            _set_cell(t0.rows[2].cells[3], sample.sample_name or "")
-            _set_cell(t0.rows[2].cells[4], "Sample Received On:")
-            _set_cell(t0.rows[2].cells[7], _fmt_date(header.sample_received_on))
-            _set_cell(t0.rows[3].cells[0], "Lab Code No")
+            _set_cell(meta.rows[2].cells[0], "Sample Name:")
+            _set_cell(meta.rows[2].cells[3], sample.sample_name or "")
+            _set_cell(meta.rows[2].cells[4], "Sample Received On:")
+            _set_cell(meta.rows[2].cells[7], _fmt_date(header.sample_received_on))
+            _set_cell(meta.rows[3].cells[0], "Lab Code No")
             _set_cell(
-                t0.rows[3].cells[3],
+                meta.rows[3].cells[3],
                 sample.lab_code or sample.sample_code or "",
             )
-            _set_cell(t0.rows[3].cells[4], "Date of Analysis:")
-            _set_cell(t0.rows[3].cells[7], _analysis_date_display(header))
+            _set_cell(meta.rows[3].cells[4], "Date of Analysis:")
+            _set_cell(meta.rows[3].cells[7], _analysis_date_display(header))
+        elif len(meta.rows) >= 3 and len(meta.rows[0].cells) >= 6:
+            _fill_water_meta_grid_table(meta, sample, header)
+        elif len(meta.rows) >= 1 and len(meta.rows[0].cells) >= 7:
+            cells = meta.rows[0].cells
+            _set_cell(cells[1], header.protocol_no or "")
+            _set_cell(cells[4], header.issued_to or "")
+            _fill_water_issued_by_cell(cells[5], header.issued_by)
+            if len(meta.rows) >= 4 and len(meta.rows[2].cells) >= 8:
+                _set_cell(meta.rows[2].cells[0], "Sample Name:")
+                _set_cell(meta.rows[2].cells[3], sample.sample_name or "")
+                _set_cell(meta.rows[2].cells[4], "Sample Received On:")
+                _set_cell(meta.rows[2].cells[7], _fmt_date(header.sample_received_on))
+                _set_cell(meta.rows[3].cells[0], "Lab Code No")
+                _set_cell(
+                    meta.rows[3].cells[3],
+                    sample.lab_code or sample.sample_code or "",
+                )
+                _set_cell(meta.rows[3].cells[4], "Date of Analysis:")
+                _set_cell(meta.rows[3].cells[7], _analysis_date_display(header))
 
     # Table 1 summary rebuilt in fill_protocol_docx_bytes (conducted tests only).
 
@@ -4957,40 +5571,35 @@ def fill_protocol_docx_bytes(
     tables = doc.tables
     by_key = {r.test_key: r for r in results}
     is_water = normalize_category(sample.category) == CATEGORY_WATER
-    is_nutrition = _is_nutrition_sample(sample)
+    is_food = _is_food_protocol(sample)
     is_food_house_style = not is_water
 
     if is_water:
         _fill_water_header_and_summary(tables, sample, header, by_key)
-    elif is_nutrition:
+    elif is_food:
         _fill_nutrition_header_and_summary(tables, sample, header, by_key)
-    else:
-        _fill_jaggery_header_and_summary(tables, sample, header, by_key)
 
     # Worksheet readings + formula / worked / answer (conducted tests only)
-    _fill_worksheet_readings(tables, sample, by_key)
-    _fill_worksheet_formulas(tables, sample, by_key)
-    if not is_water and not is_nutrition:
+    _fill_worksheet_readings(doc, sample, by_key)
+    _fill_worksheet_formulas(doc, sample, by_key)
+    if is_food:
         _fill_worksheet_result_cells(tables, by_key)
 
     conducted = _conducted_keys(results)
     summary_rows = _summary_rows_for_protocol(sample, header, results, by_key)
     if is_water and len(tables) >= 2:
         _fill_water_summary_in_place(tables[1], by_key)
-    elif is_nutrition and len(tables) >= 2:
+    elif is_food and len(tables) >= 2:
         _rebuild_summary_table(tables[1], summary_rows)
-    elif len(tables) >= 3:
-        _rebuild_summary_table(tables[2], summary_rows)
 
     if is_water:
-        _prune_worksheet_tables(doc, WATER_PRUNE_BLOCKS, conducted)
-        _remove_orphan_page_break_paragraphs(doc)
-    elif is_nutrition:
-        _prune_worksheet_tables(doc, NUTRITION_PRUNE_BLOCKS, conducted)
-    else:
-        _prune_worksheet_tables(doc, JAGGERY_PRUNE_BLOCKS, conducted)
+        _prune_worksheet_tables(doc, WATER_PRUNE_BLOCKS, conducted, water=True)
+        _remove_orphan_page_break_paragraphs(doc, drop_stray_empty_between_tables=True)
+    elif is_food:
+        _prune_worksheet_tables(doc, FOOD_PRUNE_BLOCKS, conducted)
 
-    _remove_repeat_protocol_headers(doc)
+    if is_food_house_style:
+        _remove_repeat_protocol_headers(doc)
     _consolidate_to_single_section(doc)
     letterhead_applied = False
     if is_food_house_style:
@@ -5003,21 +5612,21 @@ def fill_protocol_docx_bytes(
     _clean_bare_unit_placeholders(doc)
     if is_food_house_style:
         _apply_reference_page_margins(doc)
-    if is_food_house_style and not is_nutrition:
-        _normalize_jaggery_summary_headers(doc, sample)
-    if is_food_house_style and not is_nutrition:
-        _promote_inline_worksheet_section_titles(doc, conducted)
     if is_food_house_style:
         _normalize_food_worksheet_headers(doc, sample)
     _keep_page1_block_together(doc)
     _ensure_observation_section_starts_page_2(doc)
-    if is_food_house_style or is_water:
+    if is_food_house_style:
         _remove_body_signature_blocks(doc)
-    if is_nutrition:
+    if is_food:
         _fill_nutrition_paragraph_formulas(doc, by_key, _result_context(by_key))
     _renumber_worksheet_section_titles(doc, conducted)
-    _apply_worksheet_section_page_breaks(doc)
-    _apply_worksheet_page_layout(doc)
+    if is_food_house_style:
+        _apply_worksheet_section_page_breaks(doc)
+    if is_food_house_style:
+        _apply_worksheet_page_layout(doc)
+    if is_food:
+        _apply_nutrition_formula_paragraph_layout(doc, by_key)
     if is_food_house_style:
         _apply_protocol_end_signatures(doc, sample, header)
     if is_food_house_style:

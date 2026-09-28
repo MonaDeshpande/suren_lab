@@ -73,12 +73,46 @@ def _mock_resolve_package_for_unit_tests(request, monkeypatch):
     if request.node.get_closest_marker("integration"):
         return
 
-    from services.protocols.test_catalog import normalize_category, CATEGORY_FOOD
+    from services.protocols.test_catalog import (
+        CATEGORY_FOOD,
+        food_intake_catalog_keys,
+        normalize_category,
+    )
     from services.test_packages import (
         ResolvedPackage,
         normalize_package_type,
         package_display_label,
     )
+
+    def _saved_defaults_for_name(name: str) -> tuple[list[str], list[str]]:
+        wl = ["moisture"]
+        nwl: list[str] = []
+        if name.lower() == "mixed":
+            wl = ["moisture", "protein"]
+        return wl, nwl
+
+    def _resolved_package(
+        name: str,
+        ptype: str,
+        *,
+        package_id: int = 99,
+    ) -> ResolvedPackage:
+        catalog = food_intake_catalog_keys()
+        saved_wl, saved_nwl = _saved_defaults_for_name(name)
+        return ResolvedPackage(
+            package_id=package_id,
+            package_version_no=1,
+            package_type=ptype,
+            sample_product_name=name,
+            test_keys=list(catalog),
+            test_keys_with_logo=list(catalog),
+            test_keys_without_logo=list(catalog),
+            display_label=package_display_label(name, ptype),
+            catalog_test_keys_with_logo=list(catalog),
+            catalog_test_keys_without_logo=list(catalog),
+            saved_test_keys_with_logo=saved_wl,
+            saved_test_keys_without_logo=saved_nwl,
+        )
 
     def fake_resolve(
         sample_product_name: str,
@@ -94,19 +128,7 @@ def _mock_resolve_package_for_unit_tests(request, monkeypatch):
             return None
         if name.lower() == "missingpackage":
             return None
-        keys = ["moisture"]
-        if name.lower() == "mixed":
-            keys = ["moisture", "bn_protein"]
-        return ResolvedPackage(
-            package_id=99,
-            package_version_no=1,
-            package_type=ptype,
-            sample_product_name=name,
-            test_keys=keys,
-            test_keys_with_logo=keys,
-            test_keys_without_logo=[],
-            display_label=package_display_label(name, ptype),
-        )
+        return _resolved_package(name, ptype)
 
     def fake_resolve_product(
         sample_product_name: str,
@@ -120,20 +142,7 @@ def _mock_resolve_package_for_unit_tests(request, monkeypatch):
             return None
         if name.lower() == "missingpackage":
             return None
-        keys = ["moisture"]
-        if name.lower() == "mixed":
-            keys = ["moisture", "bn_protein"]
-        ptype = "fssai"
-        return ResolvedPackage(
-            package_id=99,
-            package_version_no=1,
-            package_type=ptype,
-            sample_product_name=name,
-            test_keys=keys,
-            test_keys_with_logo=keys,
-            test_keys_without_logo=[],
-            display_label=package_display_label(name, ptype),
-        )
+        return _resolved_package(name, "fssai")
 
     def fake_describe_product(
         sample_product_name: str,
@@ -142,6 +151,8 @@ def _mock_resolve_package_for_unit_tests(request, monkeypatch):
     ):
         resolved = fake_resolve_product(sample_product_name, category=category)
         if resolved:
+            saved_wl = list(resolved.saved_test_keys_with_logo)
+            saved_nwl = list(resolved.saved_test_keys_without_logo)
             return {
                 "status": "defined",
                 "package_id": resolved.package_id,
@@ -149,11 +160,17 @@ def _mock_resolve_package_for_unit_tests(request, monkeypatch):
                 "display_label": resolved.display_label,
                 "is_active": True,
                 "active_count": 1,
-                "wl_count": len(resolved.test_keys_with_logo),
-                "nwl_count": len(resolved.test_keys_without_logo),
-                "test_keys": list(resolved.test_keys),
-                "test_keys_with_logo": list(resolved.test_keys_with_logo),
-                "test_keys_without_logo": list(resolved.test_keys_without_logo),
+                "wl_count": len(saved_wl),
+                "nwl_count": len(saved_nwl),
+                "test_keys": saved_wl + saved_nwl,
+                "test_keys_with_logo": saved_wl,
+                "test_keys_without_logo": saved_nwl,
+                "catalog_test_keys_with_logo": list(
+                    resolved.catalog_test_keys_with_logo
+                ),
+                "catalog_test_keys_without_logo": list(
+                    resolved.catalog_test_keys_without_logo
+                ),
                 "ambiguous_types": [],
             }
         name = (sample_product_name or "").strip()
@@ -196,7 +213,6 @@ def _mock_resolve_package_for_unit_tests(request, monkeypatch):
             return {"status": "not_defined"}
         return {"status": "not_defined"}
 
-    monkeypatch.setattr("services.requests.resolve_package_tests", fake_resolve)
     monkeypatch.setattr("services.requests.resolve_package_for_product", fake_resolve_product)
     monkeypatch.setattr(
         "services.test_packages.describe_sample_package",

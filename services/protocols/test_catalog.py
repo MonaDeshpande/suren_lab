@@ -36,30 +36,23 @@ SAMPLE_CATEGORIES: dict[str, str] = {
 
 VALID_CATEGORIES = frozenset(SAMPLE_CATEGORIES.keys())
 
-PROTOCOL_FAMILY_JAGGERY = "jaggery"
-PROTOCOL_FAMILY_NUTRITION = "nutrition"
-
 PROTEIN_TITRANT_HCL = "HCl"
 PROTEIN_TITRANT_NAOH = "NaOH"
 PROTEIN_TITRANTS = (PROTEIN_TITRANT_HCL, PROTEIN_TITRANT_NAOH)
 
-# Shared symbolic formulas for all Basic / Detailed Nutrition tests (same text everywhere).
-NUTRITION_FORMULA_DISPLAY: dict[str, str] = {
-    "bn_moisture": "Moisture % = (W1 - W2) × 100 / W",
-    "bn_total_ash": "Ash % = (W2 - W1) × 100 / W",
-    "bn_total_fat": "Fat % = (W2 - W1) × 100 / W",
-    "bn_carbohydrate": "Carbohydrate (%) = 100 − (Moisture + Ash + Fat + Protein)",
-    "bn_calories": "Energy = 4×(protein + carbohydrate) + 9×fat",
-    "bn_ash_insoluble_hcl": (
-        "Ash insoluble in dil. HCl w/w (%) = (W2 − W1) × 100 / W ; "
-        "Ash on dry basis (%) = Ash × 100 / (100 − Moisture)"
-    ),
-    "bn_crude_fibre": "Crude fibre % = (W2 - W1) × 100 / W",
-    "bn_added_sugar": (
+# Shared symbolic formulas for food tests (same text in UI and protocol).
+FOOD_FORMULA_DISPLAY: dict[str, str] = {
+    "moisture": "Moisture % = (W1 - W2) × 100 / W",
+    "total_ash_wet": "Ash % = (W2 - W1) × 100 / W",
+    "total_fat": "Fat % = (W2 - W1) × 100 / W",
+    "carbohydrate": "Carbohydrate (%) = 100 − (Moisture + Ash + Fat + Protein)",
+    "calories": "Energy = 4×(protein + carbohydrate) + 9×fat",
+    "crude_fibre": "Crude fibre % = (W2 - W1) × 100 / W",
+    "added_sugar": (
         "Added sugar (%) = Conc × 250 × 10 / (Wt × B.R.) ; "
         "Added sugar on dry basis (%) = Added sugar × 100 / (100 − Moisture)"
     ),
-    "bn_total_sugar": (
+    "total_sugar": (
         "Total sugar (%) = Conc × 250 × 100 / (Wt × B.R.) ; "
         "Total sugar on dry basis (%) = Total sugar × 100 / (100 − Moisture)"
     ),
@@ -90,12 +83,16 @@ def protein_formula_display(titrant: str = PROTEIN_TITRANT_NAOH) -> str:
     )
 
 
-def nutrition_formula_display(test_key: str, inputs: dict[str, Any] | None = None) -> str:
-    """Human-readable formula for analyst UI and protocol (no internal bn_ keys)."""
-    if test_key == "bn_protein":
+def food_formula_display(test_key: str, inputs: dict[str, Any] | None = None) -> str:
+    """Human-readable formula for analyst UI and protocol."""
+    if test_key == "protein":
         titrant = protein_titrant_from(inputs or {})
         return protein_formula_display(titrant)
-    return NUTRITION_FORMULA_DISPLAY.get(test_key, "")
+    return FOOD_FORMULA_DISPLAY.get(test_key, "")
+
+
+# Backward-compatible alias (remove after callers updated).
+nutrition_formula_display = food_formula_display
 
 
 @dataclass
@@ -124,7 +121,6 @@ class LabTest:
     calculate : function(inputs_dict, context) -> (display_str, numeric_or_None)
                 context may include prior results (e.g. moisture %) for dry-basis
     categories : sample category keys that may select this test
-    protocol_family : jaggery | nutrition — drives protocol Word template routing
     """
 
     key: str
@@ -135,7 +131,6 @@ class LabTest:
     inputs: list[InputField]
     calculate: Callable[[dict[str, Any], dict[str, float]], tuple[str, Optional[float]]]
     categories: list[str] = field(default_factory=lambda: [CATEGORY_FOOD])
-    protocol_family: str = PROTOCOL_FAMILY_JAGGERY
 
 def _f(inputs: dict[str, Any], key: str) -> float:
     """Parse a required numeric input; raises ValueError if missing/invalid."""
@@ -158,9 +153,8 @@ DRY_BASIS_TEST_KEYS: frozenset[str] = frozenset(
         "invert_sugar",
         "reducing_sugar",
         "sulphated_ash",
-        "bn_ash_insoluble_hcl",
-        "bn_added_sugar",
-        "bn_total_sugar",
+        "added_sugar",
+        "total_sugar",
     }
 )
 
@@ -172,9 +166,8 @@ MOISTURE_CTX_KEY: dict[str, str] = {
     "invert_sugar": "moisture",
     "reducing_sugar": "moisture",
     "sulphated_ash": "moisture",
-    "bn_ash_insoluble_hcl": "bn_moisture",
-    "bn_added_sugar": "bn_moisture",
-    "bn_total_sugar": "bn_moisture",
+    "added_sugar": "moisture",
+    "total_sugar": "moisture",
 }
 
 
@@ -204,7 +197,7 @@ def _resolve_moisture(
 def wet_value_for_test(test_key: str, inputs: dict[str, Any]) -> Optional[float]:
     """Intermediate wet-basis value before dry conversion, when applicable."""
     try:
-        if test_key in ("total_ash", "acid_insoluble_ash", "sulphated_ash", "bn_ash_insoluble_hcl"):
+        if test_key in ("total_ash", "acid_insoluble_ash", "sulphated_ash"):
             w1 = _f(inputs, "w1")
             w2 = _f(inputs, "w2")
             w = _f(inputs, "w")
@@ -238,7 +231,7 @@ def wet_value_for_test(test_key: str, inputs: dict[str, Any]) -> Optional[float]
                 ),
                 2,
             )
-        if test_key == "bn_added_sugar":
+        if test_key == "added_sugar":
             return round(
                 _sugar_percent(
                     _f(inputs, "sugar_conc"),
@@ -248,7 +241,7 @@ def wet_value_for_test(test_key: str, inputs: dict[str, Any]) -> Optional[float]
                 ),
                 2,
             )
-        if test_key == "bn_total_sugar":
+        if test_key == "total_sugar":
             return round(
                 _sugar_percent(
                     _f(inputs, "sugar_conc"),
@@ -549,28 +542,11 @@ def default_water_micro_procedure(test_key: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Basic Nutrition calculators — reference/Basic Nutrition Protocol 2026.docx
+# Additional food calculators — unified food protocol template
 # ---------------------------------------------------------------------------
 
-def _bn_moisture_pct(inputs: dict, ctx: dict) -> Optional[float]:
-    if str(inputs.get("moisture_pct") or "").strip():
-        return _f(inputs, "moisture_pct")
-    if ctx.get("bn_moisture") is not None:
-        return float(ctx["bn_moisture"])
-    return None
 
-
-def _calc_bn_moisture(inputs: dict, _ctx: dict) -> tuple[str, Optional[float]]:
-    w1 = _f(inputs, "w1")
-    w2 = _f(inputs, "w2")
-    w = _f(inputs, "w")
-    if w == 0:
-        raise ValueError("Sample weight W cannot be zero")
-    moisture = _round((w1 - w2) * 100.0 / w)
-    return f"{moisture}", moisture
-
-
-def _calc_bn_total_ash(inputs: dict, _ctx: dict) -> tuple[str, Optional[float]]:
+def _calc_total_ash_wet(inputs: dict, _ctx: dict) -> tuple[str, Optional[float]]:
     w1 = _f(inputs, "w1")
     w2 = _f(inputs, "w2")
     w = _f(inputs, "w")
@@ -580,7 +556,7 @@ def _calc_bn_total_ash(inputs: dict, _ctx: dict) -> tuple[str, Optional[float]]:
     return f"{ash}", ash
 
 
-def _calc_bn_total_fat(inputs: dict, _ctx: dict) -> tuple[str, Optional[float]]:
+def _calc_total_fat(inputs: dict, _ctx: dict) -> tuple[str, Optional[float]]:
     w = _f(inputs, "w")
     w1 = _f(inputs, "w1")
     w2 = _f(inputs, "w2")
@@ -590,7 +566,7 @@ def _calc_bn_total_fat(inputs: dict, _ctx: dict) -> tuple[str, Optional[float]]:
     return f"{fat}", fat
 
 
-def _calc_bn_protein(inputs: dict, _ctx: dict) -> tuple[str, Optional[float]]:
+def _calc_protein(inputs: dict, _ctx: dict) -> tuple[str, Optional[float]]:
     # Reference: Nitrogen = 0.014 × N(titrant) × (BR blank − BR sample) × 100 / W
     #            Protein = Nitrogen × Factor
     w = _f(inputs, "w")
@@ -623,12 +599,12 @@ def _macro_from_ctx_or_inputs(
     return None
 
 
-def _calc_bn_carbohydrate(inputs: dict, ctx: dict) -> tuple[str, Optional[float]]:
+def _calc_carbohydrate(inputs: dict, ctx: dict) -> tuple[str, Optional[float]]:
     # Reference: 100 − (Moisture + Ash + Fat + Protein)
-    moisture = _macro_from_ctx_or_inputs(inputs, ctx, "bn_moisture", "moisture_pct")
-    protein = _macro_from_ctx_or_inputs(inputs, ctx, "bn_protein", "protein_pct")
-    fat = _macro_from_ctx_or_inputs(inputs, ctx, "bn_total_fat", "fat_pct")
-    ash = _macro_from_ctx_or_inputs(inputs, ctx, "bn_total_ash", "ash_pct")
+    moisture = _macro_from_ctx_or_inputs(inputs, ctx, "moisture", "moisture_pct")
+    protein = _macro_from_ctx_or_inputs(inputs, ctx, "protein", "protein_pct")
+    fat = _macro_from_ctx_or_inputs(inputs, ctx, "total_fat", "fat_pct")
+    ash = _macro_from_ctx_or_inputs(inputs, ctx, "total_ash_wet", "ash_pct")
     if None in (moisture, protein, fat, ash):
         raise ValueError(
             "Need Moisture, Protein, Total Fat, and Total Ash results "
@@ -638,11 +614,11 @@ def _calc_bn_carbohydrate(inputs: dict, ctx: dict) -> tuple[str, Optional[float]
     return f"{carb}", carb
 
 
-def _calc_bn_calories(inputs: dict, ctx: dict) -> tuple[str, Optional[float]]:
+def _calc_calories(inputs: dict, ctx: dict) -> tuple[str, Optional[float]]:
     # IS 9487: 4×(protein+carbohydrate) + 9×fat (Kcal/100g)
-    protein = _macro_from_ctx_or_inputs(inputs, ctx, "bn_protein", "protein_pct")
-    carb = _macro_from_ctx_or_inputs(inputs, ctx, "bn_carbohydrate", "carb_pct")
-    fat = _macro_from_ctx_or_inputs(inputs, ctx, "bn_total_fat", "fat_pct")
+    protein = _macro_from_ctx_or_inputs(inputs, ctx, "protein", "protein_pct")
+    carb = _macro_from_ctx_or_inputs(inputs, ctx, "carbohydrate", "carb_pct")
+    fat = _macro_from_ctx_or_inputs(inputs, ctx, "total_fat", "fat_pct")
     if None in (protein, carb, fat):
         raise ValueError(
             "Need Protein, Carbohydrate, and Total Fat results "
@@ -652,21 +628,7 @@ def _calc_bn_calories(inputs: dict, ctx: dict) -> tuple[str, Optional[float]]:
     return f"{kcal}", kcal
 
 
-def _calc_bn_ash_insoluble_hcl(inputs: dict, ctx: dict) -> tuple[str, Optional[float]]:
-    w1 = _f(inputs, "w1")
-    w2 = _f(inputs, "w2")
-    w = _f(inputs, "w")
-    if w == 0:
-        raise ValueError("Sample weight W cannot be zero")
-    insol = (w2 - w1) * 100.0 / w
-    moisture = _resolve_moisture(inputs, ctx, "bn_moisture")
-    if (100.0 - moisture) == 0:
-        raise ValueError("Invalid moisture for dry-basis conversion")
-    dry = _round(insol * 100.0 / (100.0 - moisture))
-    return f"{dry}", dry
-
-
-def _calc_bn_crude_fibre(inputs: dict, _ctx: dict) -> tuple[str, Optional[float]]:
+def _calc_crude_fibre(inputs: dict, _ctx: dict) -> tuple[str, Optional[float]]:
     w = _f(inputs, "w")
     w1 = _f(inputs, "w1")
     w2 = _f(inputs, "w2")
@@ -676,22 +638,22 @@ def _calc_bn_crude_fibre(inputs: dict, _ctx: dict) -> tuple[str, Optional[float]
     return f"{fibre}", fibre
 
 
-def _calc_bn_sugar(inputs: dict, ctx: dict, *, factor: float, moisture_key: str) -> tuple[str, Optional[float]]:
+def _calc_food_sugar(inputs: dict, ctx: dict, *, factor: float) -> tuple[str, Optional[float]]:
     conc = _f(inputs, "sugar_conc")
     w = _f(inputs, "sample_wt")
     br = _f(inputs, "br")
     wet = _sugar_percent(conc, w, br, factor=factor)
-    moisture = _resolve_moisture(inputs, ctx, moisture_key)
+    moisture = _resolve_moisture(inputs, ctx, "moisture")
     dry = _round(wet * 100.0 / (100.0 - moisture))
     return f"{dry}", dry
 
 
-def _calc_bn_added_sugar(inputs: dict, ctx: dict) -> tuple[str, Optional[float]]:
-    return _calc_bn_sugar(inputs, ctx, factor=10.0, moisture_key="bn_moisture")
+def _calc_added_sugar(inputs: dict, ctx: dict) -> tuple[str, Optional[float]]:
+    return _calc_food_sugar(inputs, ctx, factor=10.0)
 
 
-def _calc_bn_total_sugar(inputs: dict, ctx: dict) -> tuple[str, Optional[float]]:
-    return _calc_bn_sugar(inputs, ctx, factor=100.0, moisture_key="bn_moisture")
+def _calc_total_sugar(inputs: dict, ctx: dict) -> tuple[str, Optional[float]]:
+    return _calc_food_sugar(inputs, ctx, factor=100.0)
 
 
 # ---------------------------------------------------------------------------
@@ -853,29 +815,12 @@ TEST_CATALOG: dict[str, LabTest] = {
         ],
         calculate=_calc_so2,
     ),
-    # --- Basic Nutrition (reference/Basic Nutrition Protocol 2026.docx) ---
-    "bn_moisture": LabTest(
-        key="bn_moisture",
-        name="Moisture",
-        method="Clause 5 Of IS 12711",
-        unit="%",
-        formula_display=NUTRITION_FORMULA_DISPLAY["bn_moisture"],
-        inputs=[
-            InputField("empty_dish", "Weight of empty stainless steel dish (gms)", "g", False),
-            InputField("w1", "Weight of dish + Sample before drying (W1)", "g"),
-            InputField("w", "Weight of sample taken (W)", "g"),
-            InputField("after_dry", "Weight of dish + Sample after drying", "g", False),
-            InputField("w2", "Weight of dish + Sample after drying (W2)", "g"),
-        ],
-        calculate=_calc_bn_moisture,
-        protocol_family=PROTOCOL_FAMILY_NUTRITION,
-    ),
-    "bn_total_ash": LabTest(
-        key="bn_total_ash",
-        name="Total Ash",
+    "total_ash_wet": LabTest(
+        key="total_ash_wet",
+        name="Total Ash (as received)",
         method="Clause 6 Of Is 12711",
         unit="%",
-        formula_display=NUTRITION_FORMULA_DISPLAY["bn_total_ash"],
+        formula_display=FOOD_FORMULA_DISPLAY["total_ash_wet"],
         inputs=[
             InputField("w1", "Weight of empty Crucible (W1)", "g"),
             InputField("before_ign", "Weight of Crucible + Sample before ignition", "g", False),
@@ -883,25 +828,23 @@ TEST_CATALOG: dict[str, LabTest] = {
             InputField("after_ign", "Weight of Crucible + Sample after ignition", "g", False),
             InputField("w2", "Weight of dish + Sample after ignition (W2)", "g"),
         ],
-        calculate=_calc_bn_total_ash,
-        protocol_family=PROTOCOL_FAMILY_NUTRITION,
+        calculate=_calc_total_ash_wet,
     ),
-    "bn_total_fat": LabTest(
-        key="bn_total_fat",
+    "total_fat": LabTest(
+        key="total_fat",
         name="Total Fat",
         method="Clause 10 Of IS 12711",
         unit="%",
-        formula_display=NUTRITION_FORMULA_DISPLAY["bn_total_fat"],
+        formula_display=FOOD_FORMULA_DISPLAY["total_fat"],
         inputs=[
             InputField("w", "Wt. of sample taken (W)", "g"),
             InputField("w1", "Wt. of empty Evaporating Dish (W1)", "g"),
             InputField("w2", "Wt. of fat + Evaporating Dish (W2)", "g"),
         ],
-        calculate=_calc_bn_total_fat,
-        protocol_family=PROTOCOL_FAMILY_NUTRITION,
+        calculate=_calc_total_fat,
     ),
-    "bn_protein": LabTest(
-        key="bn_protein",
+    "protein": LabTest(
+        key="protein",
         name="Protein",
         method="IS 7219",
         unit="%",
@@ -926,97 +869,75 @@ TEST_CATALOG: dict[str, LabTest] = {
                 "",
             ),
         ],
-        calculate=_calc_bn_protein,
-        protocol_family=PROTOCOL_FAMILY_NUTRITION,
+        calculate=_calc_protein,
     ),
-    "bn_carbohydrate": LabTest(
-        key="bn_carbohydrate",
+    "carbohydrate": LabTest(
+        key="carbohydrate",
         name="Carbohydrate",
         method="IS 1656",
         unit="%",
-        formula_display=NUTRITION_FORMULA_DISPLAY["bn_carbohydrate"],
+        formula_display=FOOD_FORMULA_DISPLAY["carbohydrate"],
         inputs=[
             InputField("moisture_pct", "Moisture % (if not saved)", "%", False),
             InputField("protein_pct", "Protein % (if not saved)", "%", False),
             InputField("fat_pct", "Total Fat % (if not saved)", "%", False),
             InputField("ash_pct", "Total Ash % (if not saved)", "%", False),
         ],
-        calculate=_calc_bn_carbohydrate,
-        protocol_family=PROTOCOL_FAMILY_NUTRITION,
+        calculate=_calc_carbohydrate,
     ),
-    "bn_calories": LabTest(
-        key="bn_calories",
+    "calories": LabTest(
+        key="calories",
         name="Calories (Energy)",
         method="IS 9487",
         unit="Kcal/100g",
-        formula_display=NUTRITION_FORMULA_DISPLAY["bn_calories"],
+        formula_display=FOOD_FORMULA_DISPLAY["calories"],
         inputs=[
             InputField("protein_pct", "Protein % (if not saved)", "%", False),
             InputField("carb_pct", "Carbohydrate % (if not saved)", "%", False),
             InputField("fat_pct", "Total Fat % (if not saved)", "%", False),
         ],
-        calculate=_calc_bn_calories,
-        protocol_family=PROTOCOL_FAMILY_NUTRITION,
+        calculate=_calc_calories,
     ),
-    "bn_ash_insoluble_hcl": LabTest(
-        key="bn_ash_insoluble_hcl",
-        name="Ash Insoluble in HCL",
-        method="IS 1797",
-        unit="%",
-        formula_display=NUTRITION_FORMULA_DISPLAY["bn_ash_insoluble_hcl"],
-        inputs=[
-            InputField("w1", "Weight of empty Crucible (W1)", "g"),
-            InputField("before_ign", "Weight of Crucible + Insoluble ash before ignition", "g", False),
-            InputField("w", "Weight of sample taken (W)", "g"),
-            InputField("after_ign", "Weight of Crucible + Insoluble ash after ignition", "g", False),
-            InputField("w2", "Weight of dish + Insoluble ash after ignition (W2)", "g"),
-        ],
-        calculate=_calc_bn_ash_insoluble_hcl,
-        protocol_family=PROTOCOL_FAMILY_NUTRITION,
-    ),
-    "bn_crude_fibre": LabTest(
-        key="bn_crude_fibre",
+    "crude_fibre": LabTest(
+        key="crude_fibre",
         name="Crude Fibre",
         method="FSSAI Manual Of Cereal & Cereal Prod. 2023",
         unit="%",
-        formula_display=NUTRITION_FORMULA_DISPLAY["bn_crude_fibre"],
+        formula_display=FOOD_FORMULA_DISPLAY["crude_fibre"],
         inputs=[
             InputField("w", "Wt. of sample taken (W)", "g"),
             InputField("w1", "Wt. of empty filter paper (W1)", "g"),
             InputField("w2", "Wt. of Fiber + filter paper (W2) - Ash", "g"),
         ],
-        calculate=_calc_bn_crude_fibre,
-        protocol_family=PROTOCOL_FAMILY_NUTRITION,
+        calculate=_calc_crude_fibre,
     ),
-    "bn_added_sugar": LabTest(
-        key="bn_added_sugar",
+    "added_sugar": LabTest(
+        key="added_sugar",
         name="Added Sugar",
         method="IS 15279",
         unit="%",
-        formula_display=NUTRITION_FORMULA_DISPLAY["bn_added_sugar"],
+        formula_display=FOOD_FORMULA_DISPLAY["added_sugar"],
         inputs=[
             InputField("sample_wt", "Amount of sample taken (gms)", "g"),
             InputField("fehling", "Fehling solution for Reducing sugar", "ml", False),
             InputField("br", "B.R. reading for reducing sugar", "ml"),
             InputField("sugar_conc", "Concentration of sugar (g)", "g"),
         ],
-        calculate=_calc_bn_added_sugar,
-        protocol_family=PROTOCOL_FAMILY_NUTRITION,
+        calculate=_calc_added_sugar,
     ),
-    "bn_total_sugar": LabTest(
-        key="bn_total_sugar",
+    "total_sugar": LabTest(
+        key="total_sugar",
         name="Total Sugar",
         method="IS 15279",
         unit="%",
-        formula_display=NUTRITION_FORMULA_DISPLAY["bn_total_sugar"],
+        formula_display=FOOD_FORMULA_DISPLAY["total_sugar"],
         inputs=[
             InputField("sample_wt", "Amount of sample taken (gms)", "g"),
             InputField("fehling", "Fehling solution for Total Invert sugar", "ml", False),
             InputField("br", "B.R. reading for invert sugar", "ml"),
             InputField("sugar_conc", "Concentration of sugar (g)", "g"),
         ],
-        calculate=_calc_bn_total_sugar,
-        protocol_family=PROTOCOL_FAMILY_NUTRITION,
+        calculate=_calc_total_sugar,
     ),
     # --- Water (reference/Water protocol 2025.docx) ---
     "ph": LabTest(
@@ -1278,10 +1199,31 @@ TEST_CATALOG: dict[str, LabTest] = {
 }
 
 
-# Food catalog: 21 unique tests = 11 Jaggery + 10 Basic Nutrition-only keys.
-# Basic Nutrition protocol lists 11 rows but shares Appearance with Jaggery
-# (22 protocol rows, 21 distinct catalog keys).
+# Unified food catalog (single protocol template; distinct keys per formula).
 FOOD_TEST_KEYS: list[str] = [
+    "appearance",
+    "moisture",
+    "total_ash",
+    "total_ash_wet",
+    "acid_insoluble_ash",
+    "total_fat",
+    "protein",
+    "carbohydrate",
+    "calories",
+    "crude_fibre",
+    "added_color",
+    "extraneous_matter",
+    "invert_sugar",
+    "reducing_sugar",
+    "sucrose",
+    "added_sugar",
+    "total_sugar",
+    "sulphated_ash",
+    "sulphur_dioxide",
+]
+
+# Package panel presets (same unified catalog; used by e2e and seeds).
+FSSAI_PANEL_TEST_KEYS: list[str] = [
     "appearance",
     "moisture",
     "total_ash",
@@ -1293,33 +1235,62 @@ FOOD_TEST_KEYS: list[str] = [
     "sucrose",
     "sulphated_ash",
     "sulphur_dioxide",
-    "bn_moisture",
-    "bn_total_ash",
-    "bn_total_fat",
-    "bn_protein",
-    "bn_carbohydrate",
-    "bn_calories",
-    "bn_ash_insoluble_hcl",
-    "bn_crude_fibre",
-    "bn_added_sugar",
-    "bn_total_sugar",
 ]
 
-JAGGERY_TEST_KEYS: list[str] = FOOD_TEST_KEYS[:11]
-
-NUTRITION_TEST_KEYS: list[str] = [
+NUTRITION_PANEL_TEST_KEYS: list[str] = [
     "appearance",
-    "bn_moisture",
-    "bn_total_ash",
-    "bn_total_fat",
-    "bn_protein",
-    "bn_carbohydrate",
-    "bn_calories",
-    "bn_ash_insoluble_hcl",
-    "bn_crude_fibre",
-    "bn_added_sugar",
-    "bn_total_sugar",
+    "moisture",
+    "total_ash_wet",
+    "total_fat",
+    "protein",
+    "carbohydrate",
+    "calories",
+    "acid_insoluble_ash",
+    "crude_fibre",
+    "added_sugar",
+    "total_sugar",
 ]
+
+# Deprecated aliases (do not use in new code).
+JAGGERY_TEST_KEYS = FSSAI_PANEL_TEST_KEYS
+NUTRITION_TEST_KEYS = NUTRITION_PANEL_TEST_KEYS
+
+PROTOCOL_FAMILY_JAGGERY = "jaggery"
+PROTOCOL_FAMILY_NUTRITION = "nutrition"
+
+_FSSAI_EXCLUSIVE_KEYS = frozenset(FSSAI_PANEL_TEST_KEYS) - frozenset(
+    NUTRITION_PANEL_TEST_KEYS
+)
+_NUTRITION_EXCLUSIVE_KEYS = frozenset(NUTRITION_PANEL_TEST_KEYS) - frozenset(
+    FSSAI_PANEL_TEST_KEYS
+)
+
+
+def families_in_keys(keys: list[str]) -> set[str]:
+    """Distinct protocol template families implied by selected food test keys."""
+    fams: set[str] = set()
+    for key in keys:
+        if not key or key == "appearance":
+            continue
+        if key in _FSSAI_EXCLUSIVE_KEYS:
+            fams.add(PROTOCOL_FAMILY_JAGGERY)
+        if key in _NUTRITION_EXCLUSIVE_KEYS:
+            fams.add(PROTOCOL_FAMILY_NUTRITION)
+    return fams
+
+
+def has_mixed_food_families(keys: list[str]) -> bool:
+    """True when both FSSAI-style and Basic Nutrition-style tests are selected."""
+    fams = families_in_keys(keys)
+    return (
+        PROTOCOL_FAMILY_JAGGERY in fams and PROTOCOL_FAMILY_NUTRITION in fams
+    )
+
+
+def uses_nutrition_template(keys: list[str]) -> bool:
+    """True when any nutrition-panel-exclusive test is selected."""
+    return any(k in _NUTRITION_EXCLUSIVE_KEYS for k in keys)
+
 
 WATER_TEST_KEYS: list[str] = [
     "ph",
@@ -1392,6 +1363,11 @@ def all_test_keys() -> list[str]:
         + list(MICRO_TEST_KEYS)
         + custom_keys
     )
+
+
+def food_intake_catalog_keys() -> list[str]:
+    """All food tests available at reception (built-in + active custom)."""
+    return catalog_keys_for_category(CATEGORY_FOOD)
 
 
 def catalog_keys_for_category(category: Optional[str]) -> list[str]:
@@ -1494,43 +1470,6 @@ def _ordered_tests(tests: list[LabTest], category: Optional[str]) -> list[LabTes
     return tests
 
 
-def protocol_family_for_key(key: str) -> str:
-    """Return jaggery | nutrition for a catalog key."""
-    try:
-        test = get_test(key)
-    except KeyError:
-        return PROTOCOL_FAMILY_JAGGERY
-    return test.protocol_family
-
-
-def families_in_keys(keys: list[str]) -> set[str]:
-    """Distinct protocol families among selected food test keys."""
-    fams: set[str] = set()
-    for key in keys:
-        try:
-            test = get_test(key)
-        except KeyError:
-            continue
-        if CATEGORY_FOOD not in (test.categories or []):
-            continue
-        fam = test.protocol_family
-        if key == "appearance":
-            continue
-        fams.add(fam)
-    return fams
-
-
-def has_mixed_food_families(keys: list[str]) -> bool:
-    """True when both Jaggery and Basic Nutrition tests are selected."""
-    fams = families_in_keys(keys)
-    return PROTOCOL_FAMILY_JAGGERY in fams and PROTOCOL_FAMILY_NUTRITION in fams
-
-
-def uses_nutrition_template(keys: list[str]) -> bool:
-    """Legacy: infer Basic Nutrition template from selected bn_* keys."""
-    return any(k.startswith("bn_") for k in keys)
-
-
 def test_unsaved_display_name(test_key: str) -> str:
     """Distinct label for generate-time warnings (same name across package groups)."""
     test = TEST_CATALOG.get(test_key)
@@ -1557,7 +1496,7 @@ def missing_required_inputs(test: LabTest, inputs: dict[str, Any]) -> list[str]:
         val = inputs.get(f.key)
         if val is None or str(val).strip() == "":
             missing.append(f.label)
-    if test.key == "bn_protein":
+    if test.key == "protein":
         titrant = protein_titrant_from(inputs)
         norm_key = protein_normality_key(titrant)
         norm_label = protein_normality_label(titrant)

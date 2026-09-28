@@ -189,7 +189,7 @@ class TestCtrPdfGenerator:
                     sample_name="honey",
                     batch_code="02",
                     quantity="200gm",
-                    test_keys=["bn_protein"],
+                    test_keys=["protein"],
                     **sample_verification_kwargs(verify_lab_code="LAB/CTR/26/001"),
                 ),
             ]

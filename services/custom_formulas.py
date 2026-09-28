@@ -20,8 +20,6 @@ from services.protocols.test_catalog import (
     CATEGORY_FOOD,
     InputField,
     LabTest,
-    PROTOCOL_FAMILY_JAGGERY,
-    PROTOCOL_FAMILY_NUTRITION,
 )
 from services.test_packages import (
     PACKAGE_TYPES,
@@ -62,7 +60,6 @@ class CustomFormula:
     expression: str
     use_dry_basis: bool
     moisture_input_key: Optional[str]
-    protocol_family: str
     is_active: bool
     is_validated: bool
     current_version_no: int
@@ -137,14 +134,8 @@ def _validate_scope(category: str, package_type: Optional[str]) -> tuple[str, Op
 
     cat = normalize_sample_category(category)
     ptype = normalize_package_type(package_type) if package_type else None
-    if is_food_category(cat):
-        if not ptype:
-            raise ValueError("Package type is required for Food custom formulas.")
-    else:
+    if not is_food_category(cat):
         ptype = None
-    fam = PROTOCOL_FAMILY_JAGGERY
-    if ptype == "nutrition_only" or ptype == "basic_nutrition" or ptype == "detailed_nutrition":
-        fam = PROTOCOL_FAMILY_NUTRITION
     return cat, ptype
 
 
@@ -247,7 +238,7 @@ def _definition_changed(
 
 
 def _header_to_formula(row: tuple, inputs: list[CustomFormulaInput]) -> CustomFormula:
-    trials_raw = row[15] if len(row) > 15 else "[]"
+    trials_raw = row[14] if len(row) > 14 else "[]"
     return CustomFormula(
         id=int(row[0]),
         test_key=row[1],
@@ -260,10 +251,9 @@ def _header_to_formula(row: tuple, inputs: list[CustomFormulaInput]) -> CustomFo
         expression=row[8],
         use_dry_basis=bool(row[9]),
         moisture_input_key=row[10],
-        protocol_family=row[11] or PROTOCOL_FAMILY_JAGGERY,
-        is_active=bool(row[12]),
-        is_validated=bool(row[14]) if len(row) > 14 else False,
-        current_version_no=int(row[13]),
+        is_active=bool(row[11]),
+        is_validated=bool(row[13]) if len(row) > 13 else False,
+        current_version_no=int(row[12]),
         validation_trials=_load_validation_trials(trials_raw),
         inputs=inputs,
     )
@@ -290,7 +280,7 @@ def get_formula(formula_id: int) -> Optional[CustomFormula]:
     sql = """
         SELECT id, test_key, name, method, unit, category, package_type,
                formula_display, expression, use_dry_basis, moisture_input_key,
-               protocol_family, is_active, current_version_no,
+               is_active, current_version_no,
                is_validated, validation_trials_json
           FROM custom_formulas
          WHERE id = %s
@@ -332,7 +322,7 @@ def list_formulas(
     sql = f"""
         SELECT id, test_key, name, method, unit, category, package_type,
                formula_display, expression, use_dry_basis, moisture_input_key,
-               protocol_family, is_active, current_version_no,
+               is_active, current_version_no,
                is_validated, validation_trials_json
           FROM custom_formulas
          {where}
@@ -362,9 +352,7 @@ def custom_formulas_for_scope(
     cat = normalize_sample_category(category)
     ptype = normalize_package_type(package_type) if package_type else None
     if cat == CATEGORY_FOOD:
-        if not ptype:
-            return []
-        return list_formulas(category=cat, package_type=ptype, active_only=True)
+        return list_formulas(category=cat, active_only=True)
     return list_formulas(category=cat, active_only=True)
 
 
@@ -384,7 +372,6 @@ def formula_snapshot(formula_id: int) -> dict[str, Any]:
         "expression": rec.expression,
         "use_dry_basis": rec.use_dry_basis,
         "moisture_input_key": rec.moisture_input_key,
-        "protocol_family": rec.protocol_family,
         "version_no": rec.current_version_no,
         "is_active": rec.is_active,
         "is_validated": rec.is_validated,
@@ -461,7 +448,6 @@ def build_lab_test(rec: CustomFormula) -> LabTest:
         inputs=input_fields,
         calculate=_calculate,
         categories=[rec.category],
-        protocol_family=rec.protocol_family,
     )
 
 
@@ -646,7 +632,6 @@ def create_formula(
     *,
     use_dry_basis: bool = False,
     moisture_input_key: Optional[str] = None,
-    protocol_family: Optional[str] = None,
     actor=None,
 ) -> CustomFormula:
     """Create a new custom formula draft (not active until validated)."""
@@ -661,25 +646,18 @@ def create_formula(
         raise ValueError("Formula expression is required.")
     cat, ptype = _validate_scope(category, package_type)
     cleaned_inputs = _validate_inputs(inputs)
-    fam = (protocol_family or "").strip() or (
-        PROTOCOL_FAMILY_NUTRITION
-        if ptype in ("nutrition_only", "basic_nutrition", "detailed_nutrition")
-        else PROTOCOL_FAMILY_JAGGERY
-    )
-    if fam not in (PROTOCOL_FAMILY_JAGGERY, PROTOCOL_FAMILY_NUTRITION):
-        raise ValueError("Protocol family must be jaggery or nutrition.")
 
     insert_formula = """
         INSERT INTO custom_formulas (
             test_key, name, method, unit, category, package_type,
             formula_display, expression, use_dry_basis, moisture_input_key,
-            protocol_family, current_version_no, is_active, is_validated,
+            current_version_no, is_active, is_validated,
             validation_trials_json
         )
-        VALUES ('pending', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, FALSE, FALSE, '[]')
+        VALUES ('pending', %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, FALSE, FALSE, '[]')
         RETURNING id, test_key, name, method, unit, category, package_type,
                   formula_display, expression, use_dry_basis, moisture_input_key,
-                  protocol_family, is_active, current_version_no,
+                  is_active, current_version_no,
                   is_validated, validation_trials_json
     """
     insert_input = """
@@ -705,7 +683,6 @@ def create_formula(
                     expr,
                     bool(use_dry_basis),
                     (moisture_input_key or "").strip() or None,
-                    fam,
                 ),
             )
             row = cur.fetchone()
@@ -728,7 +705,6 @@ def create_formula(
                 row[12],
                 row[13],
                 row[14],
-                row[15],
             )
             for order, inp in enumerate(cleaned_inputs):
                 cur.execute(
@@ -771,7 +747,6 @@ def update_formula(
     *,
     use_dry_basis: bool = False,
     moisture_input_key: Optional[str] = None,
-    protocol_family: Optional[str] = None,
     actor=None,
 ) -> CustomFormula:
     """Update custom formula; archives prior state as a new version when validated."""
@@ -794,9 +769,6 @@ def update_formula(
     if not display or not expr:
         raise ValueError("Formula display and expression are required.")
     cleaned_inputs = _validate_inputs(inputs)
-    fam = (protocol_family or "").strip() or existing.protocol_family
-    if fam not in (PROTOCOL_FAMILY_JAGGERY, PROTOCOL_FAMILY_NUTRITION):
-        raise ValueError("Protocol family must be jaggery or nutrition.")
 
     definition_changed = _definition_changed(
         existing,
@@ -827,10 +799,10 @@ def update_formula(
                 INSERT INTO custom_formulas (
                     test_key, name, method, unit, category, package_type,
                     formula_display, expression, use_dry_basis, moisture_input_key,
-                    protocol_family, current_version_no, is_active, is_validated,
+                    current_version_no, is_active, is_validated,
                     validation_trials_json
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE, TRUE, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE, TRUE, %s)
                 RETURNING id
             """
             insert_input = """
@@ -856,7 +828,6 @@ def update_formula(
                             expr,
                             bool(use_dry_basis),
                             (moisture_input_key or "").strip() or None,
-                            fam,
                             new_version,
                             json.dumps(existing.validation_trials),
                         ),
@@ -902,7 +873,6 @@ def update_formula(
                expression = %s,
                use_dry_basis = %s,
                moisture_input_key = %s,
-               protocol_family = %s,
                current_version_no = %s,
                updated_at = NOW()
          WHERE id = %s
@@ -927,7 +897,6 @@ def update_formula(
                     expr,
                     bool(use_dry_basis),
                     (moisture_input_key or "").strip() or None,
-                    fam,
                     new_version,
                     formula_id,
                 ),

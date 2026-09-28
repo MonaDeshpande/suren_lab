@@ -220,14 +220,14 @@ def _render_food_sample_package_block(
     status = desc["status"]
     extra = f" + {custom_count} custom" if custom_count else ""
 
-    if status == "duplicate":
-        dup_ids = desc.get("duplicate_package_ids") or []
+    dup_ids = desc.get("duplicate_package_ids") or []
+    if dup_ids:
         id_list = ", ".join(f"#{pid}" for pid in dup_ids)
-        st.error(
-            f"**Duplicate packages** — multiple active packages exist for "
-            f"**{sample_name}** ({id_list}). Deactivate extras under **Test packages**."
+        st.warning(
+            f"**Multiple active profiles** for **{sample_name}** ({id_list}). "
+            "Using the newest; deactivate extras under **Test packages**."
         )
-    elif status == "ambiguous":
+    if status == "ambiguous":
         options = [""] + list(desc.get("ambiguous_types") or [])
         st.selectbox(
             "Test package *",
@@ -247,11 +247,15 @@ def _render_food_sample_package_block(
         nwl_keys = desc.get("test_keys_without_logo", [])
         wl_names = ", ".join(get_test(k).name for k in wl_keys)
         nwl_names = ", ".join(get_test(k).name for k in nwl_keys)
-        st.success(f"**Defined** — **{sample_name}**{extra}")
-        if wl_keys:
-            st.caption(f"With logo: {len(wl_keys)} tests — {wl_names or '—'}")
-        if nwl_keys:
-            st.caption(f"Without logo: {len(nwl_keys)} tests — {nwl_names or '—'}")
+        st.success(f"**{sample_name}** — pick tests from the full food catalog{extra}")
+        if wl_keys or nwl_keys:
+            st.caption("Last saved for this product name:")
+            if wl_keys:
+                st.caption(f"With logo: {wl_names or '—'}")
+            if nwl_keys:
+                st.caption(f"Without logo: {nwl_names or '—'}")
+        else:
+            st.caption("No tests saved yet for this product name — selections start empty.")
     elif status == "inactive":
         st.warning(
             f"**Inactive** — a package for **{sample_name}** exists "
@@ -329,9 +333,8 @@ def _render_food_sample_package_block(
                     st.error(str(exc))
             st.caption("Or create manually under **Test packages**.")
         else:
-            st.warning(
-                f"**Not defined** — no active test package for **{sample_name}**. "
-                "Create it under **Test packages**."
+            st.info(
+                f"**{sample_name}** — select tests below; choices are saved after you submit the CTR."
             )
 
     manage_id = desc.get("package_id")
@@ -389,7 +392,7 @@ def _render_food_intake_test_selection(
     locked: bool,
     report_format_options: list[str],
 ) -> None:
-    """Report format + with-logo / without-logo test multiselects from package pool."""
+    """Report format + with-logo / without-logo multiselects (full catalog options)."""
     from services.samples import (
         LABEL_TO_REPORT_FORMAT,
         REPORT_FORMAT_BOTH,
@@ -414,16 +417,35 @@ def _render_food_intake_test_selection(
     )
     fmt_key = LABEL_TO_REPORT_FORMAT.get(fmt_label, REPORT_FORMAT_WITH_LOGO)
 
-    wl_labels, wl_map = _intake_test_label_options(list(resolved.test_keys_with_logo))
-    nwl_labels, nwl_map = _intake_test_label_options(
-        list(resolved.test_keys_without_logo)
+    catalog_wl = list(
+        getattr(resolved, "catalog_test_keys_with_logo", None)
+        or resolved.test_keys_with_logo
     )
+    catalog_nwl = list(
+        getattr(resolved, "catalog_test_keys_without_logo", None)
+        or resolved.test_keys_without_logo
+    )
+    saved_wl = list(getattr(resolved, "saved_test_keys_with_logo", None) or [])
+    saved_nwl = list(getattr(resolved, "saved_test_keys_without_logo", None) or [])
+
+    wl_labels, wl_map = _intake_test_label_options(catalog_wl)
+    nwl_labels, nwl_map = _intake_test_label_options(catalog_nwl)
     wl_key = f"intake_wl_labels_{sr_no}"
     nwl_key = f"intake_nwl_labels_{sr_no}"
-    if wl_key not in st.session_state and wl_labels:
-        st.session_state[wl_key] = list(wl_labels)
-    if nwl_key not in st.session_state and nwl_labels:
-        st.session_state[nwl_key] = list(nwl_labels)
+    wl_keys_key = f"intake_wl_keys_{sr_no}"
+    nwl_keys_key = f"intake_nwl_keys_{sr_no}"
+    if wl_keys_key not in st.session_state:
+        st.session_state[wl_keys_key] = list(saved_wl)
+    if nwl_keys_key not in st.session_state:
+        st.session_state[nwl_keys_key] = list(saved_nwl)
+    if wl_key not in st.session_state:
+        st.session_state[wl_key] = _test_keys_to_labels(
+            st.session_state.get(wl_keys_key, []), wl_map
+        )
+    if nwl_key not in st.session_state:
+        st.session_state[nwl_key] = _test_keys_to_labels(
+            st.session_state.get(nwl_keys_key, []), nwl_map
+        )
     st.session_state.setdefault(wl_key, [])
     st.session_state.setdefault(nwl_key, [])
 
@@ -590,22 +612,15 @@ def food_intake_packages_ready(
     session: Optional[dict] = None,
 ) -> tuple[bool, list[str]]:
     """
-    True when every named Food sample row has an active, resolved test package.
-
-    Used to gate customer sections on New request until packages exist.
+    True when at least one named Food sample row exists (tests validated on save).
     """
     from services.protocols.test_catalog import CATEGORY_FOOD, normalize_category
     from services.sample_categories import category_select_options
-    from services.test_packages import (
-        describe_sample_package_for_product,
-        parameters_label_to_package_type,
-    )
 
     if normalize_category(category) != CATEGORY_FOOD:
         return True, []
 
-    state = session if session is not None else st.session_state
-    blocked: list[str] = []
+    _ = session
     has_named_row = False
     cat_options = category_select_options()
     cat_key_by_label = {lbl: key for key, lbl in cat_options}
@@ -620,38 +635,11 @@ def food_intake_packages_ready(
         if not sample_name:
             continue
         has_named_row = True
-        try:
-            sr_no = int(row.get("Sr. No") or 0)
-        except (TypeError, ValueError):
-            sr_no = 0
-
-        desc = describe_sample_package_for_product(
-            sample_name, category=CATEGORY_FOOD
-        )
-        status = desc.get("status")
-
-        if status == "defined":
-            continue
-        if status in ("ambiguous", "duplicate"):
-            if status == "duplicate":
-                blocked.append(
-                    f"{sample_name} (duplicate active packages — deactivate extras under Test packages)"
-                )
-                continue
-            label = str(state.get(f"test_package_type_{sr_no}", "") or "").strip()
-            if label and parameters_label_to_package_type(label):
-                continue
-            blocked.append(f"{sample_name} (select test package type)")
-            continue
-        if status == "inactive":
-            blocked.append(f"{sample_name} (package inactive — activate under Test packages)")
-            continue
-        blocked.append(f"{sample_name} (no package defined — create under Test packages)")
 
     if not has_named_row:
         return False, ["Enter at least one sample product name in the table below"]
 
-    return len(blocked) == 0, blocked
+    return True, []
 
 
 def intake_auto_test_keys_for_row(
@@ -1915,6 +1903,7 @@ def collect_form(
         CTR_PARAMETER_OPTIONS,
         CTR_PARAMETER_OTHER,
         is_other_parameters_label,
+        parameters_label_to_package_type,
     )
 
     report_format_options = list(REPORT_FORMAT_LABELS.values())
@@ -1964,8 +1953,7 @@ def collect_form(
         )
         ptype_key = ""
         if row_category == CATEGORY_FOOD:
-            resolved = _food_resolved_for_row(row, row_category)
-            ptype_key = (resolved.package_type if resolved else "") or ""
+            ptype_key = ""
         formulas = _cached_custom_formulas_for_scope(row_category, ptype_key)
         return {custom_formula_select_label(f): f.test_key for f in formulas}
 
@@ -2762,7 +2750,7 @@ def collect_form(
                     st.session_state.get(f"parameters_other_{sr_no}", "") or ""
                 ).strip()
             resolved = _food_resolved_for_row(row, row_category)
-            ptype = resolved.package_type if resolved else None
+            ptype = parameters_label_to_package_type(parameters_select) or None
         tests_with_logo: list[str] = []
         tests_without_logo: list[str] = []
         if row_category == CATEGORY_FOOD:

@@ -65,7 +65,7 @@ def test_activated_custom_formula_visible_in_package_and_intake(require_db):
     pkg = create_package(
         f"QA Mix {suffix}",
         PACKAGE_TYPE_FSSAI,
-        ["moisture", "bn_protein"],
+        ["moisture", "protein"],
         [activated.test_key],
     )
     resolved = resolve_package_tests(pkg.sample_product_name, PACKAGE_TYPE_FSSAI)
@@ -83,7 +83,7 @@ def test_activated_custom_formula_visible_in_package_and_intake(require_db):
 @pytest.mark.integration
 def test_package_accepts_mixed_jaggery_and_nutrition_keys(require_db):
     suffix = uuid.uuid4().hex[:6]
-    mixed = ["moisture", "bn_protein"]
+    mixed = ["moisture", "protein"]
     pkg = create_package(
         f"QA Mixed {suffix}",
         PACKAGE_TYPE_FSSAI,
