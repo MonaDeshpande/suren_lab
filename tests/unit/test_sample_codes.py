@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 
-from services.requests import SampleRow, TestRequestData, assign_derived_sample_codes
+from services.requests import (
+    SampleRow,
+    TestRequestData,
+    assign_derived_sample_codes,
+    recent_request_cutoff,
+)
 from services.samples import (
     allocate_sample_code,
     derive_sample_code,
@@ -122,7 +129,24 @@ class TestAssignDerivedSampleCodes:
         assert data.samples[0].sample_code == "SLS/26/306"
 
 
+class TestRecentRequestCutoff:
+    def test_window_starts_ten_days_earlier(self):
+        now = datetime(2026, 11, 4, 12, 0, tzinfo=timezone.utc)
+        assert recent_request_cutoff(now, days=10) == datetime(
+            2026, 10, 25, 12, 0, tzinfo=timezone.utc
+        )
+
+    def test_default_window_is_ten_days(self):
+        now = datetime(2026, 11, 4, 6, 30, tzinfo=timezone.utc)
+        assert recent_request_cutoff(now) == datetime(
+            2026, 10, 25, 6, 30, tzinfo=timezone.utc
+        )
+
+
 class TestAllocateSampleCode:
     def test_requires_reception_code(self):
         with pytest.raises(ValueError, match="Sample code is required"):
             allocate_sample_code(None, requested="")
+
+    def test_allows_code_that_is_already_in_use(self):
+        assert allocate_sample_code(None, requested="SLS/26/880/01") == "SLS/26/880/01"

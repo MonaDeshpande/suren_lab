@@ -40,6 +40,28 @@ def _sum_if_blank(
     return out
 
 
+_ADDED_SUGAR_FROM_TOTAL = ("sample_wt", "sugar_conc")
+
+
+def borrow_added_sugar_inputs(
+    inputs: dict[str, Any],
+    total_sugar_inputs: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Copy blank sample weight and concentration from the saved Total Sugar test.
+
+    Fehling and B.R. stay on Added Sugar: those readings are the reducing-sugar pair.
+    """
+    out = dict(inputs or {})
+    source = total_sugar_inputs or {}
+    for key in _ADDED_SUGAR_FROM_TOTAL:
+        if str(out.get(key) or "").strip():
+            continue
+        borrowed = source.get(key)
+        if borrowed is not None and str(borrowed).strip():
+            out[key] = borrowed
+    return out
+
+
 def apply_composite_defaults(test_key: str, inputs: dict[str, Any]) -> dict[str, Any]:
     """
     Auto-fill composite weight fields from helper inputs.
@@ -50,7 +72,12 @@ def apply_composite_defaults(test_key: str, inputs: dict[str, Any]) -> dict[str,
     if test_key == "moisture":
         out = _sum_if_blank("w1", out, ("empty_dish", "w"))
         out = _sum_if_blank("w2", out, ("after_dry",))
-    elif test_key == "total_ash_wet":
+    elif test_key in (
+        "total_ash_wet",
+        "total_ash",
+        "acid_insoluble_ash",
+        "sulphated_ash",
+    ):
         out = _sum_if_blank("before_ign", out, ("w1", "w"))
         out = _sum_if_blank("w2", out, ("after_ign",))
     return out

@@ -3,9 +3,7 @@ scripts/seed_admin.py
 ---------------------
 Apply idempotent schema migrations and ensure default admin exists.
 
-Default credentials (change after first login if desired):
-  username: admin
-  password: Admin@123
+Default admin (first install only): username admin, password from ADMIN_PASSWORD in .env.
 
 Usage
 -----
@@ -36,12 +34,15 @@ def main() -> None:
     print(
         f"Connecting to {params['host']}:{params['port']} / db={params['dbname']} …"
     )
-    applied = ensure_schema(force=True)
+    applied = ensure_schema(force=True, strict=True)
     for name in applied:
         print(f"Applied {name}")
     created = ensure_default_admin()
     if created:
-        print("Default admin created: username=admin password=Admin@123")
+        print(
+            "Default admin created: username=admin "
+            "(password is ADMIN_PASSWORD from .env; change after first login)."
+        )
     else:
         print("Default admin already exists (left unchanged).")
 

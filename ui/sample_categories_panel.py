@@ -18,14 +18,14 @@ from ui.components import render_section_title
 
 def render_sample_categories_panel(actor) -> None:
     """Add or deactivate admin-defined sample categories."""
-    render_section_title(
-        "Sample categories",
+    st.caption(
         "Built-in categories (Food, Water, Micro, Cattle Feed / Fertilizer) stay "
-        "locked. Add extras such as **Pharma** so Reception and custom formulas "
-        "can use them.",
+        "locked. Add extras such as Pharma so Reception and custom formulas "
+        "can use them."
     )
 
     rows = list_categories(active_only=False)
+    render_section_title("Current categories")
     if rows:
         st.dataframe(
             [
@@ -41,6 +41,7 @@ def render_sample_categories_panel(actor) -> None:
             hide_index=True,
         )
 
+    render_section_title("Add a category")
     with st.form("sample_category_create_form"):
         c1, c2 = st.columns(2)
         with c1:
@@ -68,7 +69,7 @@ def render_sample_categories_panel(actor) -> None:
         st.caption("No extra categories yet. Add **pharma** to use custom formulas there.")
         return
 
-    st.markdown("**Deactivate / reactivate extra categories**")
+    render_section_title("Turn extra categories on or off")
     for cat in extras:
         cols = st.columns([3, 1])
         with cols[0]:

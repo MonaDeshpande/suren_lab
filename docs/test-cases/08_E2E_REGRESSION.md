@@ -71,7 +71,7 @@
 |-------|-------|
 | **Priority** | P0 |
 | **Type** | Regression |
-| **Steps** | Run `pytest tests/unit/test_formulas.py -q` (Jaggery + Water + Basic Nutrition) |
+| **Steps** | Run `pytest tests/unit/test_formulas.py -q` (Food + Water + Micro) |
 | **Expected** | All green. |
 
 ---
@@ -120,14 +120,14 @@
 
 ### Steps
 
-1. **Reception:** Save CTR with 1 **Food** sample; select Basic Nutrition tests (e.g. Moisture `bn_moisture`, Protein `bn_protein`).
+1. **Reception:** Save CTR with 1 **Food** sample; **Parameters** = Basic Nutrition; select tests from unified catalog (e.g. `moisture`, `protein`).
 2. **Analyst:** Save header; enter worksheet readings; Calculate & save each test; generate protocol DOCX.
 3. Open DOCX: confirm Basic Nutrition template layout; page-1 methods match reference; results filled.
 4. Set status `completed`; **Reviewer** generates Final Report separately.
 
 ### Expected
 
-- Basic Nutrition template used when any `bn_*` test selected.
+- Basic Nutrition template used when **package_type** is Basic Nutrition.
 - Results auto-calculated (analyst does not type final result manually).
 - Protocol is internal lab document; customer report from Reviewer.
 
@@ -139,12 +139,12 @@
 |-------|-------|
 | **Priority** | P0 |
 | **Type** | Regression |
-| **Preconditions** | DB up; default admin seeded (`admin` / `Admin@123`) |
+| **Preconditions** | DB up; default admin seeded (`admin` + `ADMIN_PASSWORD` from `.env`) |
 | **Related** | TC-ADM-001…002, 007b, 008…012, 019…020; TC-AUTH-004, 006 |
 
 ### Steps
 
-1. Login as `admin` / `Admin@123` → open **Admin**.
+1. Login as `admin` (password from `.env` `ADMIN_PASSWORD`) → open **Admin**.
 2. Create `recv_mgmt` (reception), `anl_mgmt` (analyst), `rev_mgmt` (reviewer) with temp passwords ≥6 chars.
 3. Confirm all three appear in the user list as **active** with the expected roles.
 4. Change `recv_mgmt` roles to **reception + analyst**; after forced password change, confirm dual workspace access.
@@ -172,12 +172,13 @@
 - [ ] Protocol generate
 - [ ] Admin user lifecycle: create / dual-role / deactivate / reactivate / reset (TC-E2E-009)
 - [ ] Water sample: 11 tests + Water protocol DOCX (TC-E2E-007)
-- [ ] Basic Nutrition food: bn_* tests + Nutrition protocol DOCX (TC-E2E-008)
+- [ ] Basic Nutrition food: unified catalog keys + Nutrition protocol DOCX (TC-E2E-008)
 - [ ] Final report → `reported`
 - [ ] Wrong-role page denied
 - [ ] Last admin cannot deactivate self (sole admin)
 - [ ] `pytest -q` unit suite passes
 - [ ] `pytest tests/integration/test_users_admin_db.py -q` (DB up)
+- [ ] Document preview pack: CTR + protocol + final for food/water/micro (TC-DOC-002 / TC-DOC-004)
 
 ---
 

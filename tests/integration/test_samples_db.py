@@ -111,7 +111,7 @@ def test_save_request_status_and_lookup(require_db, clean_customer_gst, qa_analy
             SampleRow(
                 sr_no=1,
                 sample_name="Integration Sample",
-                test_keys=["moisture", "appearance"],
+                tests_with_logo=["moisture", "appearance"],
                 assigned_analyst_id=analyst_a.id,
                 protocol_no="P-QA-1",
                 package_type="fssai",

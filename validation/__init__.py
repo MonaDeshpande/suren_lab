@@ -1,7 +1,7 @@
 """
 SLS Lab validation document generator.
 
-Scans this repository and produces Word drafts for URS, Risk Assessment,
+Scans this repository and produces Word drafts for URS, FS/DS, Risk Assessment,
 IQ / OQ / PQ protocols, and SOPs.
 """
 

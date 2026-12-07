@@ -1,8 +1,10 @@
 @echo off
 REM =============================================================================
-REM S Testing Laboratory — generate validation Word pack (URS, Risk, IQ/OQ/PQ, SOP)
+REM S Testing Laboratory — generate validation Word pack
+REM (URS, FS/DS, Risk, IQ/OQ/PQ, SOP, Application Architecture Overview)
 REM Double-click this file, or run from Command Prompt:
 REM   run_validation.bat
+REM   python run_validation.py
 REM =============================================================================
 
 setlocal EnableExtensions
@@ -53,14 +55,15 @@ echo.
 
 set "PYTHONPATH=%CD%;%PYTHONPATH%"
 
-%PY% -m validation.generate_all
+%PY% run_validation.py
 set "RC=%ERRORLEVEL%"
 
 echo.
 if %RC% neq 0 (
     echo [FAIL] Validation document generation failed ^(exit code %RC%^).
 ) else (
-    echo [OK] Documents written under docs\validation\generated\
+    echo [OK] Validation pack: docs\validation\generated\
+    echo [OK] Architecture: docs\ARCHITECTURE_Application_Overview.docx
 )
 
 echo.

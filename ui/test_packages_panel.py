@@ -17,6 +17,7 @@ from services.test_packages import (
     LABEL_TO_PACKAGE_TYPE,
     activate_package,
     build_current_version_snapshot,
+    count_packages,
     create_package,
     delete_package,
     diff_package_versions,
@@ -91,6 +92,9 @@ def _render_diff_table(diff_rows: list) -> None:
     st.markdown("".join(html_parts), unsafe_allow_html=True)
 
 
+_PACKAGE_PAGE_SIZE = 50
+
+
 def render_test_packages_panel(actor) -> None:
     """Manage Food test packages and compare versions."""
     render_section_title(
@@ -100,7 +104,48 @@ def render_test_packages_panel(actor) -> None:
         "lists is the maximum set reception can pick from at intake.",
     )
 
-    packages = list_packages(active_only=False)
+    show_inactive = st.checkbox(
+        "Show inactive packages",
+        value=False,
+        key="pkg_show_inactive",
+    )
+    if st.session_state.get("_pkg_show_inactive_prev") != show_inactive:
+        st.session_state["pkg_list_page"] = 0
+        st.session_state["_pkg_show_inactive_prev"] = show_inactive
+
+    active_only = not show_inactive
+    total = count_packages(active_only=active_only)
+    page_size = _PACKAGE_PAGE_SIZE
+    max_page = max(0, (total - 1) // page_size) if total else 0
+    page = min(int(st.session_state.get("pkg_list_page") or 0), max_page)
+    st.session_state["pkg_list_page"] = page
+
+    packages = list_packages(
+        active_only=active_only,
+        limit=page_size,
+        offset=page * page_size,
+        order="id_desc",
+    )
+
+    start = (page * page_size) + 1 if total else 0
+    end = min(total, (page + 1) * page_size)
+    scope = "packages" if show_inactive else "active packages"
+    st.caption(f"Showing {start}–{end} of {total} {scope}, newest first.")
+
+    nav1, nav2, nav3 = st.columns([1, 2, 1])
+    with nav1:
+        if st.button("◀ Prev", disabled=page <= 0, key="pkg_list_prev"):
+            st.session_state["pkg_list_page"] = max(0, page - 1)
+            st.rerun()
+    with nav2:
+        st.markdown(
+            f"<div style='text-align:center'>Page {page + 1} of {max_page + 1}</div>",
+            unsafe_allow_html=True,
+        )
+    with nav3:
+        if st.button("Next ▶", disabled=page >= max_page, key="pkg_list_next"):
+            st.session_state["pkg_list_page"] = page + 1
+            st.rerun()
 
     tab_manage, tab_compare = st.tabs(["Manage packages", "Compare versions"])
 
@@ -114,7 +159,7 @@ def render_test_packages_panel(actor) -> None:
 def _package_select_label(pkg) -> str:
     status = "" if pkg.is_active else " [inactive]"
     return (
-        f"#{pkg.id} — {pkg.sample_product_name} — {pkg.package_type_label} "
+        f"#{pkg.id} — {pkg.display_label} "
         f"(v{pkg.current_version_no}, WL:{len(pkg.test_keys_with_logo)} / "
         f"NWL:{len(pkg.test_keys_without_logo)}){status}"
     )
@@ -134,6 +179,10 @@ def _duplicate_product_names(packages: list) -> set[str]:
 
 
 def _render_manage_tab(actor, packages: list) -> None:
+    notice = st.session_state.pop("pkg_create_notice", None)
+    if notice:
+        st.success(notice)
+
     render_section_title(
         "Create package",
         "One active package per **product name**. Define with-logo and without-logo "
@@ -176,18 +225,15 @@ def _render_manage_tab(actor, packages: list) -> None:
         try:
             wl_keys = _labels_to_keys(new_wl_labels)
             nwl_keys = _labels_to_keys(new_nwl_labels)
-            pkg = create_package(
+            create_package(
                 new_name,
                 PACKAGE_TYPE_FSSAI,
                 wl_keys,
                 nwl_keys,
                 actor=actor,
             )
-            st.success(
-                f"Created **{pkg.display_label}** (v{pkg.current_version_no}, "
-                f"WL:{len(pkg.test_keys_with_logo)} / "
-                f"NWL:{len(pkg.test_keys_without_logo)} tests)."
-            )
+            st.session_state["pkg_create_notice"] = "Package is created."
+            st.session_state["pkg_list_page"] = 0
             st.rerun()
         except ValueError as exc:
             st.error(str(exc))
@@ -226,7 +272,6 @@ def _render_manage_tab(actor, packages: list) -> None:
         {
             "ID": p.id,
             "Product": p.sample_product_name,
-            "Type": p.package_type_label,
             "Version": p.current_version_no,
             "WL": len(p.test_keys_with_logo),
             "NWL": len(p.test_keys_without_logo),
@@ -343,7 +388,7 @@ def _render_inactive_package_editor(actor, pkg) -> None:
             "or edit tests (edits require a new version with reason)."
         )
         st.write(f"**Product:** {pkg.sample_product_name}")
-        st.write(f"**Type:** {pkg.package_type_label}")
+        st.caption("FSSAI / Basic Nutrition are chosen per CTR row (Parameters), not here.")
         st.write(f"**Version:** v{pkg.current_version_no}")
 
         if pkg.test_keys_with_logo:
@@ -378,7 +423,7 @@ def _render_compare_tab(packages: list) -> None:
         return
 
     pkg_labels = [
-        f"#{p.id} — {p.sample_product_name} — {p.package_type_label}"
+        f"#{p.id} — {p.display_label}"
         for p in packages
     ]
     selected = st.selectbox("Package", options=pkg_labels, key="pkg_compare_select")

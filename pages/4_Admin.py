@@ -41,6 +41,7 @@ from ui.catalog_specs_panel import render_catalog_specs_panel  # noqa: E402
 from ui.sample_categories_panel import render_sample_categories_panel  # noqa: E402
 from ui.db_browser_panel import render_db_browser_panel  # noqa: E402
 from ui.report_settings_panel import render_report_settings_panel  # noqa: E402
+from ui.pending_tests_panel import render_pending_tests_panel  # noqa: E402
 from ui.components import (  # noqa: E402
     inject_styles,
     render_db_status,
@@ -79,12 +80,26 @@ def main() -> None:
     ok, msg = test_connection()
     render_db_status(ok, msg)
     st.write("")
+    render_section_title("On this page")
+    st.markdown(
+        "1. [**Register new user**](#admin-register-user)  \n"
+        "2. [**Manage users**](#admin-manage-users) — change roles, activate, or reset a password  \n"
+        "3. [**Test catalog (methods & limits)**](#admin-test-catalog)  \n"
+        "4. [**Sample categories**](#admin-sample-categories)  \n"
+        "5. [**Tests waiting to be customized**](#admin-pending-tests)  \n"
+        "6. [**Custom formulas**](#admin-custom-formulas) — create, validate, and edit a formula  \n"
+        "7. [**Audit log**](#admin-audit-log)  \n"
+        "8. [**Version history**](#admin-version-history)  \n"
+        "9. [**Report settings**](#admin-report-settings)  \n"
+        "10. [**Database explorer**](#admin-database-explorer)"
+    )
+    st.write("")
     if not ok:
         st.error("Database not connected.")
         st.stop()
 
     # ----- Create user -----
-    render_section_title("1. Register new user")
+    render_section_title("1. Register new user", anchor="admin-register-user")
     with st.form("create_user_form"):
         c1, c2 = st.columns(2)
         with c1:
@@ -130,7 +145,7 @@ def main() -> None:
 
     # ----- Manage users -----
     st.divider()
-    render_section_title("2. Manage users")
+    render_section_title("2. Manage users", anchor="admin-manage-users")
     users = list_users()
     if not users:
         st.info("No users found. Run `python scripts/seed_admin.py`.")
@@ -170,7 +185,7 @@ def main() -> None:
         m1, m2, m3 = st.columns(3)
 
         with m1:
-            st.markdown("##### Change roles")
+            render_section_title("Change roles")
             default_roles = list(target.roles) if target.roles else ["reception"]
             new_roles = st.multiselect(
                 "New role(s)",
@@ -195,7 +210,7 @@ def main() -> None:
                     st.error(str(exc))
 
         with m2:
-            st.markdown("##### Activate / deactivate")
+            render_section_title("Activate / deactivate")
             if target.is_active:
                 if st.button("Deactivate user", key="admin_btn_deact"):
                     try:
@@ -214,7 +229,7 @@ def main() -> None:
                         st.error(str(exc))
 
         with m3:
-            st.markdown("##### Reset password")
+            render_section_title("Reset password")
             new_temp = st.text_input(
                 "New temporary password",
                 type="password",
@@ -235,17 +250,28 @@ def main() -> None:
         "3. Test catalog (methods & limits)",
         "Live methods, limits, and units are stored in the database. "
         "Reports and analyst worksheets read from here at runtime.",
+        anchor="admin-test-catalog",
     )
     render_catalog_specs_panel(actor)
 
     # ----- Sample categories (e.g. Pharma) -----
     st.divider()
-    render_section_title("4. Sample categories")
+    render_section_title("4. Sample categories", anchor="admin-sample-categories")
     render_sample_categories_panel(actor)
+
+    # ----- Named tests reception registered before a formula exists -----
+    st.divider()
+    render_section_title(
+        "5. Tests waiting to be customized",
+        "Reception registered these by name. Customize and validate a formula, "
+        "then the analyst can enter the result. The final report stays blocked until then.",
+        anchor="admin-pending-tests",
+    )
+    render_pending_tests_panel()
 
     # ----- Custom formulas (Admin CRUD) -----
     st.divider()
-    render_section_title("5. Custom formulas")
+    render_section_title("6. Custom formulas", anchor="admin-custom-formulas")
     render_custom_formulas_panel(actor)
 
     # ----- Worksheet definitions (code only; optional seed source) -----
@@ -288,8 +314,9 @@ def main() -> None:
     # ----- Audit log -----
     st.divider()
     render_section_title(
-        "6. Audit log",
+        "7. Audit log",
         "Who did what, with date/time (newest first).",
+        anchor="admin-audit-log",
     )
     audit_rows = list_recent(limit=100)
     if not audit_rows:
@@ -323,8 +350,9 @@ def main() -> None:
     # ----- Version history -----
     st.divider()
     render_section_title(
-        "7. Version history",
+        "8. Version history",
         "Immutable snapshots before customer or request edits (newest first).",
+        anchor="admin-version-history",
     )
     vf1, vf2, vf3 = st.columns([2, 2, 1])
     with vf1:
@@ -393,6 +421,7 @@ def main() -> None:
                 st.markdown(f"**Edit reason:** {v.edit_reason}")
                 st.json(v.snapshot())
 
+    st.divider()
     render_report_settings_panel(actor)
 
     st.divider()

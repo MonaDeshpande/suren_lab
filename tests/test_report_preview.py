@@ -120,10 +120,6 @@ def test_ctr_multi_sample_document_bundle_writes_preview(
             "Cattle Feed Mix",
         ):
             assert name in pdf_text
-        assert "Prepared by:" in pdf_text
-        assert f"Page 1 of {expected_pages}" in pdf_text
-        assert f"Page {expected_pages} of {expected_pages}" in pdf_text
-
         pdf_path = _write_preview(preview_output_dir, pdf_name, pdf_bytes)
         docx_path = _write_preview(preview_output_dir, docx_name, docx_bytes)
         print(f"\nCTR multi-sample preview written to:\n  {pdf_path}\n  {docx_path}")

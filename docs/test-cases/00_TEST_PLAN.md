@@ -53,13 +53,13 @@
 | Seed | `python scripts/seed_admin.py` |
 | Env | Copy `.env.example` → `.env` |
 
-**DB credentials (default):** host `127.0.0.1`, port `5433`, user `sls_user`, password `sls_secure_password`, db `sls_lab`
+**DB connection:** set `POSTGRES_*` in `.env` (see `.env.example`; host `127.0.0.1`, port `5433`, user `sls_user`, db `sls_lab`).
 
 ### Default accounts
 
 | Username | Password | Role | Notes |
 |----------|----------|------|-------|
-| `admin` | `Admin@123` | admin | Bootstrap; `must_change_password=FALSE` |
+| `admin` | value of `ADMIN_PASSWORD` in `.env` | admin | Bootstrap; `must_change_password=FALSE` |
 | (created by admin) | temporary ≥6 chars | staff | Must change password on first login |
 
 Create dedicated test users per role before RBAC / workflow runs (see TC-ADM-001).
@@ -157,7 +157,7 @@ See `tests/` for formula, validation, auth-hash, and optional DB integration cov
 
 A successful **`run_tests.bat`** run refreshes CTR preview files under `tests/output_preview/ctr/` via [`tests/test_report_preview.py`](../tests/test_report_preview.py) (2-sample always; 5-sample ABC CTR when Postgres is up).
 
-**App-flow document bundle** (same services as Reception / Analyst / Reviewer, not `pytest -m e2e`):
+**App-flow document bundle** (same services as Reception / Analyst / Reviewer):
 
 - Module: [`tests/integration/test_app_document_bundle.py`](../tests/integration/test_app_document_bundle.py)
 - Included in `run_tests.bat` when Postgres is up and **Microsoft Word** (or LibreOffice) can convert DOCX → PDF

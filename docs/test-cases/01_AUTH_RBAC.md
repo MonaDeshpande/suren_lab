@@ -11,8 +11,8 @@
 |-------|-------|
 | **Priority** | P0 |
 | **Type** | Positive |
-| **Preconditions** | DB up; default admin seeded (`admin` / `Admin@123`) |
-| **Steps** | 1. Open app home. 2. Enter username `admin`, password `Admin@123`. 3. Click **Sign in**. |
+| **Preconditions** | DB up; default admin seeded (`admin` + `ADMIN_PASSWORD` from `.env`) |
+| **Steps** | 1. Open app home. 2. Enter username `admin`, password from `ADMIN_PASSWORD` in `.env`. 3. Click **Sign in**. |
 | **Expected** | Login succeeds; home shows workspace links for all roles held; sidebar shows signed-in user and role list. |
 | **Postconditions** | Session holds `user_id`, `username`, `roles`. |
 
@@ -120,7 +120,7 @@
 | **Priority** | P1 |
 | **Type** | Positive |
 | **Preconditions** | Fresh seed; only default admin |
-| **Steps** | Login as `admin` / `Admin@123`. |
+| **Steps** | Login as `admin` using `ADMIN_PASSWORD` from `.env`. |
 | **Expected** | No forced password-change screen; home usable immediately. |
 
 ---

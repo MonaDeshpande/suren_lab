@@ -7,7 +7,7 @@
 **UI layout (sample intake):**
 - **New request flow:** sample category → sample table → package tests (report format + with-logo / without-logo multiselects) → customer lookup & details → request header fields → lab workflow.
 - **Test package (product):** on **New sample registration**, each **Apply package to sample table** fills row 1 when empty, then adds each selected product as the next Sr. No (2, 3, …) without clearing prior rows; **Apply the same package again** for another batch/packing (separate Code/batch no. and Sample qty. per Sr.). **Water / Micro / other categories:** use **+** on the sample table and set the **Category** column on the same CTR (mixed categories, TC-REC-037). Switching to **Edit existing request** clears the new-intake draft (by design); other workspaces do not.
-- **Printed CTR blocks:** customer details, request header fields, and the 5-column sample table match LLP.docx. **Lab Code** (`SLS/26/306`) is entered **once per request**; each sample uses the same base with `/01`, `/02`, … on IDs and the verification checklist (not re-typed per Sr.). Code/batch no. is optional customer reference per row. Food **Parameters** column shows the package type label (FSSAI, Basic Nutrition, Detailed Nutrition, or custom text for Other); full test names appear in the list below the sample table on the CTR. **Storage temperature** is chosen from a dropdown (2°C to 8°C, 4°C, Room Temp, or Other with free text). **Mode of report delivery** allows multiple selections (Collect, Courier, Email/Whatsapp).
+- **Printed CTR blocks:** customer details, request header fields, and the 5-column sample table match LLP.docx. **Lab Code** (`SLS/26/306`) is entered **once per request**; each sample uses the same base with `/01`, `/02`, … on IDs and the verification checklist (not re-typed per Sr.). Code/batch no. is optional customer reference per row. Food **Parameters** column shows the package type label (FSSAI, Basic Nutrition, Detailed Nutrition, or custom text for Other) for CTR printing only — it does **not** limit which tests reception can select (mixed FSSAI and nutrition-panel tests on one sample is allowed). Full test names appear in the list below the sample table on the CTR. **Storage temperature** is chosen from a dropdown (2°C to 8°C, 4°C, Room Temp, or Other with free text). **Mode of report delivery** allows multiple selections (Collect, Courier, Email/Whatsapp).
 - **Lab workflow (not printed):** per-row Sample ID preview (derived from Lab Code), protocol number, assigned analyst, and **Sample verification** checklist inputs. **Water** and **Micro** rows always appear here with **fixed tests assigned automatically**; reception enters protocol no., analyst(s) (water: chemical + micro), and per-sample test request details. Report format for Food is chosen in the **Sample & test selection** block.
 - **Generated CTR layout:** page 1 = request header; each sample gets its own page (one-row sample table + tests list below); final page(s) = per-sample **Sample Verification Checklist** (Sr No / Particulars / Remark).
 
@@ -313,7 +313,7 @@
 | **Type** | Positive |
 | **Preconditions** | Food test package defines both with-logo and without-logo test lists (disjoint) |
 | **Steps** | Select **Both** report format on a sample row whose package has both sets. Save. |
-| **Expected** | `tests_with_logo_json` and `tests_without_logo_json` store the package's respective catalog keys; `tests_json` is the union for analyst work; validation passes. |
+| **Expected** | After product name resolves or **Apply package**, **Tests with logo** and **Tests without logo** multiselects are **pre-filled from the package's saved WL/NWL lists** (full food catalog remains the option pool). Reception may **remove** tests only if needed; re-selecting the whole package is not required. `tests_with_logo_json` and `tests_without_logo_json` store the chosen keys; `tests_json` is the union for analyst work (one checklist row per sample on Analyst). **Parameters** (FSSAI / Basic Nutrition / etc.) is CTR labeling only and does not limit which tests appear in the multiselects. |
 
 ---
 
@@ -340,6 +340,18 @@
 
 ---
 
+## TC-REC-030a — Apply package pre-fills intake test lists
+
+| Field | Value |
+|-------|-------|
+| **Priority** | P0 |
+| **Type** | Positive |
+| **Preconditions** | Active product-memory package with saved with-logo and without-logo test keys |
+| **Steps** | **Apply package to sample table** (or enter matching product name). Inspect WL/NWL multiselects without manually selecting every test. |
+| **Expected** | Selected keys match the package's saved WL/NWL defaults, not the entire food catalog. Optional trim only. |
+
+---
+
 ## TC-REC-030 — CTR Food row resolves package tests
 
 | Field | Value |
@@ -348,7 +360,7 @@
 | **Type** | Positive |
 | **Preconditions** | Package exists for Jaggery + FSSAI |
 | **Steps** | New CTR → **Sample table** Food row: name **Jaggery**, Parameters **FSSAI**; **Lab workflow**: sample code, analyst, report format. Save. |
-| **Expected** | Tests auto-loaded from package; `parameters` shows `Jaggery — FSSAI — tests to be conducted`; `package_id`, `package_version_no`, `package_type` stored on `request_samples`. |
+| **Expected** | Tests auto-loaded from package; CTR **Parameters** column shows **FSSAI** (or selected label); `package_id` and `package_version_no` stored; product name **Jaggery** is the sample name only. |
 
 ---
 

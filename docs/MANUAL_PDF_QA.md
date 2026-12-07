@@ -1,4 +1,4 @@
-# Manual PDF QA (client-style, no e2e)
+# Manual PDF QA (Streamlit UI)
 
 Walk through the **running Streamlit app** like a client: Reception → Analyst → Reviewer, download PDFs, verify letterhead/footer, then wipe dummy data.
 
@@ -7,8 +7,9 @@ Walk through the **running Streamlit app** like a client: Reception → Analyst 
 The same **backend services** as the app (not the Streamlit UI) run automatically when you execute **`run_tests.bat`** (with Docker Postgres + Word/LibreOffice):
 
 - Tests: [`tests/integration/test_app_document_bundle.py`](../tests/integration/test_app_document_bundle.py)
-- Output: [`tests/output_preview/app_flow/`](../tests/output_preview/app_flow/) — CTR, protocol, and final report for **food**, **water**, and **micro**
-- Database: unique dummy GST per run; data deleted after each category test
+- Output: [`tests/output_preview/app_flow/`](../tests/output_preview/app_flow/) — CTR, protocol, and final report for **food**, **water**, and **micro** (realistic multi-test data; see `manifest.json` and `*_latest.pdf` per category)
+- Test cases: [`docs/test-cases/09_DOCUMENT_PREVIEW.md`](test-cases/09_DOCUMENT_PREVIEW.md)
+- Database: unique dummy GST per run; data deleted after each category test; **preview files are kept**
 
 Use manual steps below only when you need to verify the **browser UI** (login, widgets, download buttons).
 

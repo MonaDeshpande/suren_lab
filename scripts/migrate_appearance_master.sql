@@ -12,10 +12,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_appearance_master_normalized
     WHERE is_active = TRUE;
 
 INSERT INTO appearance_master (appearance_text, normalized_key)
-SELECT DISTINCT trim(appearance_text), lower(trim(appearance_text))
+SELECT DISTINCT ON (lower(trim(appearance_text)))
+       trim(appearance_text),
+       lower(trim(appearance_text))
   FROM sample_protocols
  WHERE coalesce(trim(appearance_text), '') <> ''
    AND NOT EXISTS (
        SELECT 1 FROM appearance_master am
         WHERE am.normalized_key = lower(trim(sample_protocols.appearance_text))
-   );
+          AND am.is_active = TRUE
+   )
+ ORDER BY lower(trim(appearance_text)), trim(appearance_text);

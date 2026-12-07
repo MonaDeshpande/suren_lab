@@ -23,6 +23,15 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+def _require_env(name: str) -> str:
+    value = os.getenv(name)
+    if not value:
+        raise RuntimeError(
+            f"{name} is not set. Copy .env.example to .env and set a value."
+        )
+    return value
+
+
 def get_connection_params() -> dict:
     """
     Build a connection-parameter dict from environment variables.
@@ -39,7 +48,7 @@ def get_connection_params() -> dict:
         "port": int(os.getenv("POSTGRES_PORT", "5433")),
         "dbname": os.getenv("POSTGRES_DB", "sls_lab"),
         "user": os.getenv("POSTGRES_USER", "sls_user"),
-        "password": os.getenv("POSTGRES_PASSWORD", "sls_secure_password"),
+        "password": _require_env("POSTGRES_PASSWORD"),
     }
 
 

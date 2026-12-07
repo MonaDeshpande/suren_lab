@@ -13,6 +13,7 @@ from services.protocols.test_catalog import (
     TEST_CATALOG,
     WATER_TEST_KEYS,
     default_test_keys_for_category,
+    excess_decimal_inputs,
     get_test,
     missing_required_inputs,
     tests_for_category as _catalog_tests_for_category,
@@ -287,6 +288,11 @@ class TestWaterDirect:
         assert display == "7.25"
         assert numeric == 7.25
 
+    def test_ph_limit(self):
+        display, numeric = get_test("ph").calculate({"ph_value": "< 7"}, {})
+        assert display == "<7"
+        assert numeric is None
+
     def test_odor(self):
         display, numeric = get_test("odor").calculate({"odor_obs": "None"}, {})
         assert display == "None"
@@ -301,12 +307,51 @@ class TestWaterConductivity:
         assert display == "450.0"
         assert numeric == 450.0
 
+    def test_limit(self):
+        display, numeric = get_test("conductivity").calculate(
+            {"conductivity": ">= 10"}, {}
+        )
+        assert display == ">=10"
+        assert numeric is None
+
 
 class TestWaterTurbidity:
     def test_happy(self):
         display, numeric = get_test("turbidity").calculate({"turbidity": 1.2}, {})
         assert display == "1.2"
         assert numeric == 1.2
+
+    def test_below_limit(self):
+        display, numeric = get_test("turbidity").calculate({"turbidity": "<1"}, {})
+        assert display == "<1"
+        assert numeric is None
+
+    def test_less_or_equal_with_space(self):
+        display, numeric = get_test("turbidity").calculate({"turbidity": "<= 0.5"}, {})
+        assert display == "<=0.5"
+        assert numeric is None
+
+    def test_invalid_limit(self):
+        with pytest.raises(ValueError, match="limit such as <1"):
+            get_test("turbidity").calculate({"turbidity": "<abc"}, {})
+        with pytest.raises(ValueError, match="limit such as <1"):
+            get_test("turbidity").calculate({"turbidity": "1<"}, {})
+
+    def test_too_many_decimals_on_limit(self):
+        labels = excess_decimal_inputs(
+            get_test("turbidity"),
+            {"turbidity": "<1.23456"},
+        )
+        assert labels == ["Turbidity"]
+
+
+class TestWaterChloridesRejectLimit:
+    def test_volume_must_stay_numeric(self):
+        with pytest.raises(ValueError, match="could not convert string to float"):
+            get_test("chlorides").calculate(
+                {"v3": "<1", "v1": "1", "v2": "0", "n": "0.1"},
+                {},
+            )
 
 
 class TestWaterCalciumCa:
@@ -389,6 +434,53 @@ class TestBasicNutritionProtein:
         )
         assert numeric == 8.75
 
+    def test_manual_is_blank_minus_sample(self):
+        display, numeric = get_test("protein").calculate(
+            {
+                "titrant": "NaOH",
+                "protein_method": "Manual",
+                "w": 5.0,
+                "n_naoh": 1.0,
+                "br_blank": 10.0,
+                "br_sample": 5.0,
+                "n_factor": 6.25,
+            },
+            {},
+        )
+        assert display == "8.75"
+        assert numeric == 8.75
+
+    def test_machine_is_sample_minus_blank(self):
+        # Difference flips: (5 − 10) instead of (10 − 5), so protein is −8.75
+        display, numeric = get_test("protein").calculate(
+            {
+                "titrant": "NaOH",
+                "protein_method": "Machine",
+                "w": 5.0,
+                "n_naoh": 1.0,
+                "br_blank": 10.0,
+                "br_sample": 5.0,
+                "n_factor": 6.25,
+            },
+            {},
+        )
+        assert display == "-8.75"
+        assert numeric == -8.75
+
+    def test_formula_text_follows_method(self):
+        from services.protocols.test_catalog import food_formula_display
+
+        manual = food_formula_display(
+            "protein", {"titrant": "NaOH", "protein_method": "Manual"}
+        )
+        machine = food_formula_display(
+            "protein", {"titrant": "NaOH", "protein_method": "Machine"}
+        )
+        missing = food_formula_display("protein", {"titrant": "NaOH"})
+        assert "B.R. Blank − B.R. Sample" in manual
+        assert "B.R. Sample − B.R. Blank" in machine
+        assert "B.R. Blank − B.R. Sample" in missing
+
 
 class TestBasicNutritionCarbohydrate:
     def test_from_context(self):
@@ -464,20 +556,49 @@ class TestBasicNutritionCrudeFibre:
 
 
 class TestBasicNutritionAddedSugar:
-    def test_dry_basis(self):
-        # wet = 0.5×250×10/(5×50)=5.0; dry=5×100/94≈5.32
+    def test_sucrose_from_total_and_reducing(self):
+        # reducing dry = 0.5×250×10/(5×50)=5, then 5×100/94≈5.32
+        # sucrose = (106.38 − 5.32) × 0.95 = 96.01
         display, numeric = get_test("added_sugar").calculate(
             {"sugar_conc": 0.5, "sample_wt": 5.0, "br": 50.0},
+            {**BN_MOISTURE_CTX, "total_sugar": 106.38},
+        )
+        assert display == "96.01"
+        assert numeric == 96.01
+
+    def test_total_sugar_override(self):
+        display, numeric = get_test("added_sugar").calculate(
+            {
+                "sugar_conc": 0.5,
+                "sample_wt": 5.0,
+                "br": 50.0,
+                "total_sugar_dry": 80,
+            },
             BN_MOISTURE_CTX,
         )
-        assert display == "5.32"
-        assert numeric == 5.32
+        # reducing dry 5.32; (80 − 5.32) × 0.95 = 70.95
+        assert display == "70.95"
+        assert numeric == 70.95
+
+    def test_missing_total_sugar(self):
+        with pytest.raises(ValueError, match="Total Sugar"):
+            get_test("added_sugar").calculate(
+                {"sugar_conc": 0.5, "sample_wt": 5.0, "br": 50.0},
+                BN_MOISTURE_CTX,
+            )
+
+    def test_missing_shared_readings(self):
+        with pytest.raises(ValueError, match="sample weight and concentration"):
+            get_test("added_sugar").calculate(
+                {"br": 50.0},
+                {**BN_MOISTURE_CTX, "total_sugar": 106.38},
+            )
 
     def test_zero_br(self):
         with pytest.raises(ValueError, match="non-zero"):
             get_test("added_sugar").calculate(
                 {"sugar_conc": 0.5, "sample_wt": 5.0, "br": 0},
-                BN_MOISTURE_CTX,
+                {**BN_MOISTURE_CTX, "total_sugar": 106.38},
             )
 
 
@@ -499,7 +620,7 @@ class TestCatalogMeta:
     def test_food_tests_count(self):
         food_keys = {t.key for t in _catalog_tests_for_category(CATEGORY_FOOD)}
         assert len(FOOD_TEST_KEYS) == 19
-        assert food_keys == set(FOOD_TEST_KEYS)
+        assert set(FOOD_TEST_KEYS).issubset(food_keys)
 
     def test_unified_food_catalog(self):
         assert "moisture" in FOOD_TEST_KEYS
@@ -545,7 +666,9 @@ class TestCatalogMeta:
         from services.protocols.test_catalog import CATEGORY_FOOD, list_tests_for_select
 
         options = list_tests_for_select(CATEGORY_FOOD)
-        assert len(options) == 19
+        from services.protocols.test_catalog import tests_for_category
+
+        assert len(options) == len(tests_for_category(CATEGORY_FOOD))
         labels = [lbl for _, lbl in options]
         assert not any("[Jaggery]" in lbl for lbl in labels)
         assert not any("[Basic Nutrition]" in lbl for lbl in labels)

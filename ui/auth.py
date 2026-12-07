@@ -63,6 +63,10 @@ def render_login_form() -> None:
 
     try:
         ensure_schema()
+    except Exception as exc:  # noqa: BLE001
+        st.error(f"Database migration failed: {exc}")
+        return
+    try:
         ensure_default_admin()
     except Exception:  # noqa: BLE001
         # DB may be down — login will fail with a clear error below
@@ -146,6 +150,13 @@ def require_login() -> Optional[AuthUser]:
 
     Returns AuthUser, or stops the page (login / change-password UI).
     """
+    try:
+        ensure_schema()
+    except Exception as exc:  # noqa: BLE001
+        st.error(f"Database migration failed: {exc}")
+        st.stop()
+        return None
+
     if not is_logged_in():
         render_login_form()
         st.stop()

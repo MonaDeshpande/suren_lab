@@ -15,6 +15,7 @@ from services.samples import (
     SampleRecord,
     analyst_test_checklist_rows,
     assigned_test_keys_for_sample,
+    dedupe_samples_by_code,
     logo_test_keys,
     no_logo_test_keys,
     worksheet_result_is_saved,
@@ -170,6 +171,27 @@ class TestBothReportFormatAnalystVisibility:
         assert no_logo_test_keys(sample) == {"total_ash"}
         assigned = assigned_test_keys_for_sample(sample)
         assert len(assigned) == len(logo_test_keys(sample) | no_logo_test_keys(sample))
+
+
+def test_dedupe_samples_by_code():
+    base = dict(
+        id=1,
+        request_id=1,
+        sample_code="SLS-DUP",
+        sr_no=1,
+        sample_name="Jaggery",
+        batch_code="",
+        quantity="",
+        parameters="",
+        tests_to_perform="",
+        status="pending",
+        analyst_remarks="",
+        created_at=None,
+        expires_at=None,
+    )
+    a = SampleRecord(**base)
+    b = SampleRecord(**{**base, "id": 2, "sr_no": 2})
+    assert len(dedupe_samples_by_code([a, b])) == 1
 
 
 class TestWorksheetResultIsSaved:

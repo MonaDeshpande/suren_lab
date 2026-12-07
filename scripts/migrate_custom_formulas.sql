@@ -22,8 +22,6 @@ CREATE TABLE IF NOT EXISTS custom_formulas (
     expression          TEXT        NOT NULL,
     use_dry_basis       BOOLEAN     NOT NULL DEFAULT FALSE,
     moisture_input_key  TEXT,
-    protocol_family     TEXT        NOT NULL DEFAULT 'jaggery'
-                        CHECK (protocol_family IN ('jaggery', 'nutrition')),
     current_version_no  INTEGER     NOT NULL DEFAULT 1
                         CHECK (current_version_no >= 1),
     is_active           BOOLEAN     NOT NULL DEFAULT TRUE,

@@ -96,6 +96,40 @@ def micro_report_keys_ordered(selected: Optional[set[str]] = None) -> list[str]:
     return [k for k in MICRO_TEST_KEYS if k in selected]
 
 
+def _normalize_test_name(name: str) -> str:
+    import re
+
+    text = (name or "").strip().lower()
+    text = re.sub(r"\s+", " ", text)
+    return text
+
+
+def micro_report_key_for_name(name: str) -> Optional[str]:
+    """Map a template or UI test name to a micro catalog key."""
+    norm = _normalize_test_name(name)
+    if not norm:
+        return None
+    for key, spec in MICRO_REPORT_SPECS.items():
+        if _normalize_test_name(spec.name) == norm:
+            return key
+    for key in MICRO_TEST_KEYS:
+        try:
+            test = get_test(key)
+        except KeyError:
+            continue
+        if _normalize_test_name(test.name) == norm:
+            return key
+    aliases = {
+        "t coliform": "t_coliform",
+        "t.coliform": "t_coliform",
+        "e coli": "e_coli",
+        "e. coli": "e_coli",
+        "yeast and mould": "yeast_and_mould",
+        "yeast and mold": "yeast_and_mould",
+    }
+    return aliases.get(norm)
+
+
 def spec_for_key(key: str) -> MicroReportSpec:
     """Return report spec from DB catalog; falls back to built-in defaults."""
     spec = get_spec(key)

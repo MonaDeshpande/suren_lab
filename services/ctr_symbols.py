@@ -46,6 +46,38 @@ def bracket_mark(selected: bool) -> str:
     return f"[{selected_mark(selected)}]"
 
 
+# Keeps a label and its box on the same line inside the CTR value cell.
+_NBSP = "\u00a0"
+
+
+def _bound_option(label: str, mark: str, gap: int = 1) -> str:
+    """Join a label to its checkbox so Word cannot wrap the box alone."""
+    return f"{label}{_NBSP * gap}{mark}"
+
+
+def service_option_line(service_type: str) -> str:
+    """Urgent / Regular on one line: ``Urgent  [✓]    Regular  [ ]``."""
+    selected = (service_type or "").strip().lower()
+    urgent = _bound_option("Urgent", bracket_mark(selected == "urgent"), gap=2)
+    regular = _bound_option("Regular", bracket_mark(selected == "regular"), gap=2)
+    return f"{urgent}{_NBSP * 4}{regular}"
+
+
+def delivery_option_line(mode: str) -> str:
+    """Collect / Courier / Email/Whatsapp on one line."""
+    from services.requests.formatting import delivery_mode_is_selected
+
+    parts = [
+        _bound_option("Collect", bracket_mark(delivery_mode_is_selected(mode, "Collect"))),
+        _bound_option("Courier", bracket_mark(delivery_mode_is_selected(mode, "Courier"))),
+        _bound_option(
+            "Email/Whatsapp",
+            bracket_mark(delivery_mode_is_selected(mode, "Email/Whatsapp")),
+        ),
+    ]
+    return (_NBSP * 2).join(parts)
+
+
 def yes_no_option_line(value: Optional[bool]) -> str:
     """CTR Yes/No row: single brackets around checkmark or space."""
     if value is True:

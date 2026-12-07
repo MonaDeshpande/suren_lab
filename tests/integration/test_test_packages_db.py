@@ -64,47 +64,42 @@ pytestmark = pytest.mark.integration
 
 
 
-@pytest.fixture
-
-def clean_packages():
-
-    """Remove test packages created during the test."""
-
-    created_ids: list[int] = []
-
-    yield created_ids
-
-    if not created_ids:
-
-        return
-
+def _purge_qa_packages(extra_ids: list[int] | None = None) -> None:
+    """Delete QA-prefixed packages and any explicitly tracked ids."""
+    tracked = [int(i) for i in (extra_ids or [])]
     with get_db() as conn:
-
         with conn.cursor() as cur:
-
             cur.execute(
-
-                "DELETE FROM sample_test_package_tests WHERE package_id = ANY(%s)",
-
-                (created_ids,),
-
+                """
+                SELECT id FROM sample_test_packages
+                 WHERE sample_product_name ILIKE %s
+                    OR id = ANY(%s)
+                """,
+                ("QA %", tracked),
             )
-
+            ids = [int(row[0]) for row in cur.fetchall()]
+            if not ids:
+                return
             cur.execute(
-
-                "DELETE FROM entity_versions WHERE entity_table = %s AND entity_id = ANY(%s)",
-
-                ("sample_test_packages", [str(i) for i in created_ids]),
-
+                """
+                DELETE FROM entity_versions
+                 WHERE entity_table = %s AND entity_id = ANY(%s)
+                """,
+                ("sample_test_packages", [str(i) for i in ids]),
             )
-
             cur.execute(
-
                 "DELETE FROM sample_test_packages WHERE id = ANY(%s)",
-
-                (created_ids,),
-
+                (ids,),
             )
+
+
+@pytest.fixture
+def clean_packages():
+    """Remove QA packages before and after the test, including untracked ids."""
+    _purge_qa_packages()
+    created_ids: list[int] = []
+    yield created_ids
+    _purge_qa_packages(created_ids)
 
 
 
@@ -164,10 +159,9 @@ def test_package_crud_and_versioning(require_db, clean_packages):
 
     )
 
-    assert updated.id != pkg.id
+    assert updated.id == pkg.id
     assert updated.is_active is True
-    assert get_package(pkg.id).is_active is False
-    clean_packages.append(updated.id)
+    assert get_package(pkg.id).is_active is True
 
     assert updated.current_version_no == 2
 
@@ -263,7 +257,8 @@ def test_activate_package_rejects_already_active(require_db, clean_packages):
 
 
 def test_describe_sample_package_not_defined(require_db):
-    desc = describe_sample_package("NoSuchProduct", PACKAGE_TYPE_FSSAI)
+    name = f"NoSuchProduct_{uuid.uuid4().hex[:10]}"
+    desc = describe_sample_package(name, PACKAGE_TYPE_FSSAI)
     assert desc["status"] == "not_defined"
     assert package_status_label(desc) == "Not defined"
 
@@ -286,30 +281,34 @@ def test_resolve_package_for_product_single_active(require_db, clean_packages):
 
 
 def test_resolve_package_for_product_duplicate(require_db, clean_packages):
+    from db.connection import get_db
+
     suffix = uuid.uuid4().hex[:8]
     name = f"QA Dup {suffix}"
     pkg1 = create_package(name, PACKAGE_TYPE_FSSAI, ["moisture"], [])
     clean_packages.append(pkg1.id)
     delete_package(pkg1.id, "QA setup duplicate test")
-    pkg2 = create_package(name, PACKAGE_TYPE_BASIC_NUTRITION, ["protein"], [])
-    clean_packages.append(pkg2.id)
-
-    from db.connection import get_db
-
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "UPDATE sample_test_packages SET is_active = TRUE WHERE id = %s",
-                (pkg1.id,),
+                """
+                UPDATE sample_test_packages
+                   SET is_active = FALSE, updated_at = NOW()
+                 WHERE lower(trim(sample_product_name)) = lower(trim(%s))
+                   AND category = 'food'
+                """,
+                (name,),
             )
+        conn.commit()
+    pkg2 = create_package(name, PACKAGE_TYPE_BASIC_NUTRITION, ["protein"], [])
+    clean_packages.append(pkg2.id)
 
     resolved = resolve_package_for_product(name)
     assert resolved is not None
-    assert resolved.package_id == max(pkg1.id, pkg2.id)
+    assert resolved.package_id == pkg2.id
     desc = describe_sample_package_for_product(name)
     assert desc["status"] == "defined"
-    assert desc["active_count"] >= 2
-    assert len(desc.get("duplicate_package_ids") or []) >= 2
+    assert desc.get("active_count", 1) == 1
 
 
 def test_food_product_memory_upsert_and_recall(require_db, clean_packages):
@@ -323,6 +322,7 @@ def test_food_product_memory_upsert_and_recall(require_db, clean_packages):
     upsert_food_product_defaults(name, ["moisture"], ["total_ash"])
     second = resolve_package_for_product(name)
     assert second is not None
+    assert second.package_id == first.package_id
     assert second.saved_test_keys_with_logo == ["moisture"]
     assert second.saved_test_keys_without_logo == ["total_ash"]
     assert "protein" in second.catalog_test_keys_with_logo

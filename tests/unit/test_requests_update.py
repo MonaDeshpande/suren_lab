@@ -70,7 +70,7 @@ class TestCtrParametersDisplay:
             category=CATEGORY_WATER,
             parameters="pH, TDS, Chloride",
         )
-        assert ctr_parameters_display(row) == ""
+        assert ctr_parameters_display(row) == "pH, TDS, Chloride"
 
     def test_other_category_uses_free_text(self):
         row = SampleRow(

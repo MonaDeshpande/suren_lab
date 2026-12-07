@@ -16,28 +16,28 @@ UPDATE custom_formulas SET test_key = 'added_sugar' WHERE test_key = 'bn_added_s
 UPDATE custom_formulas SET test_key = 'total_sugar' WHERE test_key = 'bn_total_sugar';
 
 -- protocol / analyst results
-UPDATE protocol_test_results SET test_key = 'moisture' WHERE test_key = 'bn_moisture';
-UPDATE protocol_test_results SET test_key = 'total_ash_wet' WHERE test_key = 'bn_total_ash';
-UPDATE protocol_test_results SET test_key = 'total_fat' WHERE test_key = 'bn_total_fat';
-UPDATE protocol_test_results SET test_key = 'protein' WHERE test_key = 'bn_protein';
-UPDATE protocol_test_results SET test_key = 'carbohydrate' WHERE test_key = 'bn_carbohydrate';
-UPDATE protocol_test_results SET test_key = 'calories' WHERE test_key = 'bn_calories';
-UPDATE protocol_test_results SET test_key = 'acid_insoluble_ash' WHERE test_key = 'bn_ash_insoluble_hcl';
-UPDATE protocol_test_results SET test_key = 'crude_fibre' WHERE test_key = 'bn_crude_fibre';
-UPDATE protocol_test_results SET test_key = 'added_sugar' WHERE test_key = 'bn_added_sugar';
-UPDATE protocol_test_results SET test_key = 'total_sugar' WHERE test_key = 'bn_total_sugar';
+UPDATE sample_test_results SET test_key = 'moisture' WHERE test_key = 'bn_moisture';
+UPDATE sample_test_results SET test_key = 'total_ash_wet' WHERE test_key = 'bn_total_ash';
+UPDATE sample_test_results SET test_key = 'total_fat' WHERE test_key = 'bn_total_fat';
+UPDATE sample_test_results SET test_key = 'protein' WHERE test_key = 'bn_protein';
+UPDATE sample_test_results SET test_key = 'carbohydrate' WHERE test_key = 'bn_carbohydrate';
+UPDATE sample_test_results SET test_key = 'calories' WHERE test_key = 'bn_calories';
+UPDATE sample_test_results SET test_key = 'acid_insoluble_ash' WHERE test_key = 'bn_ash_insoluble_hcl';
+UPDATE sample_test_results SET test_key = 'crude_fibre' WHERE test_key = 'bn_crude_fibre';
+UPDATE sample_test_results SET test_key = 'added_sugar' WHERE test_key = 'bn_added_sugar';
+UPDATE sample_test_results SET test_key = 'total_sugar' WHERE test_key = 'bn_total_sugar';
 
 -- test package membership
-UPDATE test_package_tests SET test_key = 'moisture' WHERE test_key = 'bn_moisture';
-UPDATE test_package_tests SET test_key = 'total_ash_wet' WHERE test_key = 'bn_total_ash';
-UPDATE test_package_tests SET test_key = 'total_fat' WHERE test_key = 'bn_total_fat';
-UPDATE test_package_tests SET test_key = 'protein' WHERE test_key = 'bn_protein';
-UPDATE test_package_tests SET test_key = 'carbohydrate' WHERE test_key = 'bn_carbohydrate';
-UPDATE test_package_tests SET test_key = 'calories' WHERE test_key = 'bn_calories';
-UPDATE test_package_tests SET test_key = 'acid_insoluble_ash' WHERE test_key = 'bn_ash_insoluble_hcl';
-UPDATE test_package_tests SET test_key = 'crude_fibre' WHERE test_key = 'bn_crude_fibre';
-UPDATE test_package_tests SET test_key = 'added_sugar' WHERE test_key = 'bn_added_sugar';
-UPDATE test_package_tests SET test_key = 'total_sugar' WHERE test_key = 'bn_total_sugar';
+UPDATE sample_test_package_tests SET test_key = 'moisture' WHERE test_key = 'bn_moisture';
+UPDATE sample_test_package_tests SET test_key = 'total_ash_wet' WHERE test_key = 'bn_total_ash';
+UPDATE sample_test_package_tests SET test_key = 'total_fat' WHERE test_key = 'bn_total_fat';
+UPDATE sample_test_package_tests SET test_key = 'protein' WHERE test_key = 'bn_protein';
+UPDATE sample_test_package_tests SET test_key = 'carbohydrate' WHERE test_key = 'bn_carbohydrate';
+UPDATE sample_test_package_tests SET test_key = 'calories' WHERE test_key = 'bn_calories';
+UPDATE sample_test_package_tests SET test_key = 'acid_insoluble_ash' WHERE test_key = 'bn_ash_insoluble_hcl';
+UPDATE sample_test_package_tests SET test_key = 'crude_fibre' WHERE test_key = 'bn_crude_fibre';
+UPDATE sample_test_package_tests SET test_key = 'added_sugar' WHERE test_key = 'bn_added_sugar';
+UPDATE sample_test_package_tests SET test_key = 'total_sugar' WHERE test_key = 'bn_total_sugar';
 
 -- catalog_test_specs if present
 UPDATE catalog_test_specs SET test_key = 'moisture' WHERE test_key = 'bn_moisture';
@@ -52,8 +52,8 @@ UPDATE catalog_test_specs SET test_key = 'added_sugar' WHERE test_key = 'bn_adde
 UPDATE catalog_test_specs SET test_key = 'total_sugar' WHERE test_key = 'bn_total_sugar';
 
 -- Drop duplicate moisture rows after merge (same sample_id + test_key)
-DELETE FROM protocol_test_results a
-    USING protocol_test_results b
+DELETE FROM sample_test_results a
+    USING sample_test_results b
 WHERE a.id > b.id
   AND a.sample_id = b.sample_id
   AND a.test_key = b.test_key

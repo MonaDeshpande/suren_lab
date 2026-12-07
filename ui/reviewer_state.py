@@ -121,6 +121,55 @@ def get_specs_df(sample_code: str) -> pd.DataFrame:
 
 def set_specs_df(sample_code: str, df: pd.DataFrame) -> None:
     get_reviewer_state(sample_code).specs_df = df
+    persist_reviewer_draft(sample_code)
+
+
+def collect_reviewer_draft(sample_code: str) -> dict[str, Any]:
+    """Serialize widget fields and specs table for database storage."""
+    code = (sample_code or "").strip()
+    return {
+        "widgets": {field: get_widget(field, code) for field in _WIDGET_FIELDS},
+        "specs": get_specs_df(code).to_dict(orient="records"),
+    }
+
+
+def persist_reviewer_draft(sample_code: str) -> None:
+    """Write the current draft to PostgreSQL (best-effort)."""
+    code = (sample_code or "").strip()
+    if not code:
+        return
+    try:
+        from services.reviewer_draft_store import save_reviewer_draft
+
+        save_reviewer_draft(code, collect_reviewer_draft(code))
+    except Exception:  # noqa: BLE001
+        return
+
+
+def hydrate_reviewer_draft(sample_code: str) -> bool:
+    """Load a saved draft into session widgets; return True when applied."""
+    code = (sample_code or "").strip()
+    if not code:
+        return False
+    try:
+        from services.reviewer_draft_store import load_reviewer_draft
+    except Exception:  # noqa: BLE001
+        return False
+    draft = load_reviewer_draft(code)
+    if not draft:
+        return False
+    widgets = draft.get("widgets") or {}
+    for field in _WIDGET_FIELDS:
+        if field in widgets:
+            st.session_state[widget_key(field, code)] = widgets[field]
+    specs = draft.get("specs")
+    if isinstance(specs, list) and specs:
+        get_reviewer_state(code).specs_df = pd.DataFrame(specs)
+    elif specs == []:
+        get_reviewer_state(code).specs_df = pd.DataFrame()
+    mark_initialized(code)
+    persist_reviewer_draft(code)
+    return True
 
 
 def set_widget_default(field: str, sample_code: str, value: Any) -> None:
@@ -136,6 +185,7 @@ def get_widget(field: str, sample_code: str, default: Any = "") -> Any:
 
 def set_widget(field: str, sample_code: str, value: Any) -> None:
     st.session_state[widget_key(field, sample_code)] = value
+    persist_reviewer_draft(sample_code)
 
 
 def _sample_code_from_widget_key(key: str) -> str | None:

@@ -15,6 +15,7 @@ from ui.components import (
     RECEPTION_TAB_CUSTOMERS,
     RECEPTION_TAB_EDIT,
     RECEPTION_TAB_NEW,
+    RECEPTION_TAB_PARAMETERS,
     RECEPTION_TAB_REGISTRATION,
     RECEPTION_TABS,
     apply_reception_workspace_selection,
@@ -82,9 +83,10 @@ class TestShouldClearCtrFormOnModeChange:
 
 
 class TestReceptionTabs:
-    def test_four_tab_labels(self):
-        assert len(RECEPTION_TABS) == 4
+    def test_five_tab_labels(self):
+        assert len(RECEPTION_TABS) == 5
         assert RECEPTION_TAB_REGISTRATION in RECEPTION_TABS
+        assert RECEPTION_TAB_PARAMETERS in RECEPTION_TABS
         assert RECEPTION_TAB_CUSTOMERS in RECEPTION_TABS
         assert RECEPTION_TAB_NEW in RECEPTION_TABS
         assert RECEPTION_TAB_EDIT in RECEPTION_TABS
@@ -243,3 +245,283 @@ class TestIntakeTestLabelScopes:
         assert len(nwl_labels) == 1
         assert wl_map[wl_labels[0]] in resolved.test_keys_with_logo
         assert nwl_map[nwl_labels[0]] in resolved.test_keys_without_logo
+
+    def test_intake_labels_include_method_and_key(self):
+        from ui.components.food_package_ui import _intake_test_label_options
+
+        labels, label_map = _intake_test_label_options(["moisture"])
+        assert len(labels) == 1
+        assert "(moisture)" in labels[0]
+        assert label_map[labels[0]] == "moisture"
+
+
+class TestResolvedPackageSavedKeys:
+    def test_resolved_saved_keys_are_not_full_catalog(self):
+        from services.protocols.test_catalog import food_intake_catalog_keys
+        from services.test_packages.models import ResolvedPackage
+        from ui.components import _saved_keys_from_resolved
+
+        catalog = food_intake_catalog_keys()
+        resolved = ResolvedPackage(
+            package_id=1,
+            package_version_no=1,
+            package_type="fssai",
+            sample_product_name="Jaggery",
+            test_keys=list(catalog),
+            test_keys_with_logo=list(catalog),
+            test_keys_without_logo=list(catalog),
+            display_label="Jaggery — test package",
+            catalog_test_keys_with_logo=list(catalog),
+            catalog_test_keys_without_logo=list(catalog),
+            saved_test_keys_with_logo=["moisture", "protein"],
+            saved_test_keys_without_logo=["total_fat"],
+        )
+        wl, nwl = _saved_keys_from_resolved(resolved)
+        assert wl == ["moisture", "protein"]
+        assert nwl == ["total_fat"]
+        assert len(wl) < len(catalog)
+
+
+class _SessionState(dict):
+    def get(self, key, default=None):
+        return super().get(key, default)
+
+    def pop(self, key, default=None):
+        return super().pop(key, default)
+
+
+def _jaggery_resolved():
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        sample_product_name="Jaggery",
+        package_id=4,
+        package_version_no=2,
+        catalog_test_keys_with_logo=["moisture", "protein"],
+        catalog_test_keys_without_logo=["total_fat"],
+        saved_test_keys_with_logo=["moisture", "protein"],
+        saved_test_keys_without_logo=["total_fat"],
+    )
+
+
+class TestPerSampleTestRemoval:
+    def test_remove_drops_key_from_that_sample_only(self):
+        from ui.components import apply_pending_sample_test_change
+
+        wl, nwl, removed, changed = apply_pending_sample_test_change(
+            ["moisture", "protein"],
+            ["total_fat"],
+            [],
+            pending_remove="protein",
+        )
+        assert changed is True
+        assert wl == ["moisture"]
+        assert nwl == ["total_fat"]
+        assert removed == [{"key": "protein", "scope": "with_logo"}]
+
+    def test_restore_puts_the_test_back_on_the_same_list(self):
+        from ui.components import apply_pending_sample_test_change
+
+        wl, nwl, removed, changed = apply_pending_sample_test_change(
+            ["moisture"],
+            ["total_fat"],
+            [{"key": "protein", "scope": "with_logo"}],
+            pending_restore="protein",
+        )
+        assert changed is True
+        assert wl == ["moisture", "protein"]
+        assert nwl == ["total_fat"]
+        assert removed == []
+
+    def test_remove_unknown_key_is_a_noop(self):
+        from ui.components import apply_pending_sample_test_change
+
+        wl, nwl, removed, changed = apply_pending_sample_test_change(
+            ["moisture"],
+            [],
+            [],
+            pending_remove="protein",
+        )
+        assert changed is False
+        assert wl == ["moisture"]
+        assert removed == []
+
+    def test_queued_remove_updates_labels_before_widgets(self):
+        from ui import components as ui_components
+
+        resolved = _jaggery_resolved()
+        state = _SessionState(
+            {
+                "intake_pending_remove_3": "protein",
+                "intake_wl_keys_3": ["moisture", "protein"],
+                "intake_nwl_keys_3": ["total_fat"],
+                "intake_wl_labels_3": ["stale"],
+                "intake_nwl_labels_3": ["stale"],
+                "intake_inactive_keys_3": ["protein"],
+            }
+        )
+        _, wl_map = ui_components._intake_test_label_options(
+            ["moisture", "protein"]
+        )
+        _, nwl_map = ui_components._intake_test_label_options(["total_fat"])
+        with patch.object(ui_components.st, "session_state", state):
+            ui_components._apply_queued_sample_test_edits(3, resolved, wl_map, nwl_map)
+        assert state["intake_wl_keys_3"] == ["moisture"]
+        assert state["intake_nwl_keys_3"] == ["total_fat"]
+        assert state["intake_tests_customized_3"] is True
+        assert state["intake_resolved_fp_3"] == "Jaggery|4|2"
+        assert "intake_pending_remove_3" not in state
+        assert state["intake_inactive_keys_3"] == []
+        assert all("protein" not in label for label in state["intake_wl_labels_3"])
+        assert any("moisture" in label for label in state["intake_wl_labels_3"])
+
+    def test_queued_package_clear_updates_labels_before_widgets(self):
+        from ui import components as ui_components
+
+        resolved = _jaggery_resolved()
+        state = _SessionState(
+            {
+                "intake_pending_clear_package_1": True,
+                "intake_row_package_id_1": 4,
+                "intake_wl_keys_1": ["moisture", "protein"],
+                "intake_nwl_keys_1": ["total_fat"],
+                "intake_wl_labels_1": ["stale"],
+                "intake_nwl_labels_1": ["stale"],
+            }
+        )
+        _, wl_map = ui_components._intake_test_label_options(
+            ["moisture", "protein"]
+        )
+        _, nwl_map = ui_components._intake_test_label_options(["total_fat"])
+        with patch.object(ui_components.st, "session_state", state):
+            ui_components._apply_queued_sample_test_edits(
+                1,
+                resolved,
+                wl_map,
+                nwl_map,
+                package_keys=["moisture", "protein", "total_fat"],
+            )
+        assert state["intake_wl_keys_1"] == []
+        assert state["intake_nwl_keys_1"] == []
+        assert state["intake_wl_labels_1"] == []
+        assert state["intake_nwl_labels_1"] == []
+        assert state["intake_package_cleared_1"] is True
+        assert state["intake_tests_customized_1"] is True
+        assert "intake_pending_clear_package_1" not in state
+        assert "intake_row_package_id_1" not in state
+        assert state["intake_package_purge_1"] == [
+            "moisture",
+            "protein",
+            "total_fat",
+        ]
+
+    def test_package_clear_keeps_tests_that_are_not_in_the_package(self):
+        from ui.components import apply_pending_package_clear
+
+        wl, nwl, purge = apply_pending_package_clear(
+            ["moisture", "protein", "added_later"],
+            ["total_fat"],
+            ["moisture", "total_fat"],
+        )
+        assert wl == ["protein", "added_later"]
+        assert nwl == []
+        assert purge == ["moisture", "total_fat"]
+
+    def test_saved_trim_is_not_replaced_by_the_package(self):
+        from ui import components as ui_components
+
+        resolved = _jaggery_resolved()
+        state = _SessionState()
+        with patch.object(ui_components.st, "session_state", state):
+            ui_components.mark_saved_intake_test_selection(
+                1, resolved, ["moisture"], ["total_fat"]
+            )
+            state["intake_wl_keys_1"] = ["moisture"]
+            state["intake_nwl_keys_1"] = ["total_fat"]
+            state["intake_wl_labels_1"] = ["kept-wl"]
+            state["intake_nwl_labels_1"] = ["kept-nwl"]
+            ui_components._sync_intake_from_resolved(1, resolved)
+        assert state["intake_resolved_fp_1"] == "Jaggery|4|2"
+        assert state["intake_tests_customized_1"] is True
+        assert state["intake_wl_keys_1"] == ["moisture"]
+        assert state["intake_wl_labels_1"] == ["kept-wl"]
+
+    def test_overwrite_refills_from_package_and_clears_customized(self):
+        from ui import components as ui_components
+
+        resolved = _jaggery_resolved()
+        state = _SessionState(
+            {
+                "intake_tests_customized_1": True,
+                "intake_removed_tests_1": [{"key": "protein", "scope": "with_logo"}],
+                "intake_wl_keys_1": ["moisture"],
+                "intake_pending_remove_1": "moisture",
+            }
+        )
+        with patch.object(ui_components.st, "session_state", state):
+            ui_components._sync_intake_from_resolved(1, resolved, overwrite=True)
+        assert state["intake_tests_customized_1"] is False
+        assert state["intake_removed_tests_1"] == []
+        assert "intake_pending_remove_1" not in state
+        assert state["intake_wl_keys_1"] == ["moisture", "protein"]
+        assert state["intake_nwl_keys_1"] == ["total_fat"]
+
+
+class TestMergeUnlistedSelection:
+    def test_keeps_tests_the_multiselect_cannot_show(self):
+        from ui.components import merge_unlisted_selection
+
+        merged = merge_unlisted_selection(
+            ["moisture", "volatile_oil_dwb"],
+            ["moisture"],
+            ["moisture", "protein"],
+        )
+        assert merged == ["moisture", "volatile_oil_dwb"]
+
+    def test_unchecking_a_listed_test_removes_it(self):
+        from ui.components import merge_unlisted_selection
+
+        merged = merge_unlisted_selection(
+            ["moisture", "protein"],
+            ["moisture"],
+            ["moisture", "protein"],
+        )
+        assert merged == ["moisture"]
+
+
+class TestUnionPackageTestLists:
+    def test_subset_does_not_shrink_package_defaults(self):
+        from services.requests import union_package_test_lists
+
+        wl, nwl = union_package_test_lists(
+            ["moisture", "protein"],
+            ["total_fat"],
+            ["moisture"],
+            ["total_fat"],
+        )
+        assert wl == ["moisture", "protein"]
+        assert nwl == ["total_fat"]
+
+    def test_new_sample_tests_are_added(self):
+        from services.requests import union_package_test_lists
+
+        wl, nwl = union_package_test_lists(
+            ["moisture"],
+            [],
+            ["moisture", "protein"],
+            ["total_fat"],
+        )
+        assert wl == ["moisture", "protein"]
+        assert nwl == ["total_fat"]
+
+    def test_moving_a_test_across_lists_does_not_duplicate_it(self):
+        from services.requests import union_package_test_lists
+
+        wl, nwl = union_package_test_lists(
+            ["protein"],
+            [],
+            [],
+            ["protein"],
+        )
+        assert wl == ["protein"]
+        assert nwl == []

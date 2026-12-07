@@ -14,8 +14,6 @@ from services.test_report_pdf import (
     DEFAULT_TESTS_PROCESSED,
     DISCLAIMER_BULLETS,
     METADATA_COL_FRACS,
-    NUTRITION_REMARK_TEXT,
-    NUTRITION_SPECS_HEADER,
     REMARK_TEXT,
     RESULTS_COL_FRACS,
     SPECS_HEADER,
@@ -132,7 +130,7 @@ def test_build_test_report_data_reviewer_overrides():
     assert data.rows[0].specification == "Custom spec"
 
 
-def test_fssai_package_uses_jaggery_remark_despite_bn_keys():
+def test_fssai_package_uses_standard_remark_and_includes_nutrition_keys():
     data = build_test_report_data(
         _sample(
             package_type="fssai",
@@ -144,10 +142,10 @@ def test_fssai_package_uses_jaggery_remark_despite_bn_keys():
     assert data.remark_text == REMARK_TEXT
     assert data.specs_header == SPECS_HEADER
     assert data.is_nutrition is False
-    assert [row.test_name for row in data.rows] == ["Moisture"]
+    assert [row.test_name for row in data.rows] == ["Moisture", "Protein"]
 
 
-def test_basic_nutrition_package_uses_nutrition_remark():
+def test_basic_nutrition_package_uses_standard_food_remark():
     data = build_test_report_data(
         _sample(
             package_type="basic_nutrition",
@@ -156,19 +154,31 @@ def test_basic_nutrition_package_uses_nutrition_remark():
         _header(),
         [],
     )
-    assert data.remark_text == NUTRITION_REMARK_TEXT
-    assert data.specs_header == NUTRITION_SPECS_HEADER
-    assert data.is_nutrition is True
+    assert data.remark_text == REMARK_TEXT
+    assert data.specs_header == SPECS_HEADER
+    assert data.is_nutrition is False
 
 
-def test_legacy_bn_keys_without_package_type_use_nutrition_remark():
+def test_food_without_package_type_uses_standard_food_remark():
+    """Food reports use standard FSSAI-style remark; Parameters do not switch remark path."""
     data = build_test_report_data(
         _sample(tests_json=json.dumps(["moisture"])),
         _header(),
         [],
     )
-    assert data.remark_text == NUTRITION_REMARK_TEXT
-    assert data.is_nutrition is True
+    assert data.remark_text == REMARK_TEXT
+    assert data.is_nutrition is False
+
+
+def test_fssai_parameters_default_tests_processed_on_report():
+    data = build_test_report_data(
+        _sample(parameters="FSSAI", tests_json=json.dumps(["moisture"])),
+        _header(),
+        [_moisture_result()],
+    )
+    assert data.tests_processed == "FSSAI"
+    assert "whole Jaggery" not in data.remark_text
+    assert "FSSAI" in data.remark_text
 
 
 def test_build_test_report_data_pads_results_under_ten():

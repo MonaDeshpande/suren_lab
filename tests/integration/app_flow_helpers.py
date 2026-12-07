@@ -1,19 +1,26 @@
 """
 App-flow integration helpers: same services as Reception / Analyst / Reviewer pages.
 
-Not used by pytest e2e demo scenarios (services/e2e_app_flow.py).
+Realistic analyst inputs: services/lab_fixture_inputs.py.
 """
 
 from __future__ import annotations
 
-from datetime import date
+import json
+import shutil
+import uuid
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from services.ctr_pdf import generate_ctr_documents
-from services.docx_to_pdf import format_word_conversion_error
+from services.lab_fixture_inputs import (
+    jaggery_analyst_inputs,
+    micro_analyst_inputs,
+    water_analyst_inputs,
+)
 from services.protocol_store import (
     ProtocolHeader,
     get_protocol_header,
@@ -26,8 +33,12 @@ from services.protocols.test_catalog import (
     CATEGORY_FOOD,
     CATEGORY_MICRO,
     CATEGORY_WATER,
+    MICRO_TEST_KEYS,
+    WATER_MICRO_TEST_KEYS,
+    WATER_TEST_KEYS,
     normalize_category,
 )
+from services.samples import REPORT_FORMAT_BOTH
 from services.report_settings import default_authorized_signatory, load_report_settings
 from services.requests import (
     SampleRow,
@@ -44,14 +55,14 @@ from services.reviewer_report import (
 from services.samples import SampleRecord, get_by_code, update_status
 from services.test_report_pdf import FinalReportOutput
 from services.ulr import generate_ulr_no, lab_code_for_ulr
-from tests.conftest import sample_verification_kwargs
-from tests.integration.dummy_document_helpers import dummy_customer
+from tests.conftest import cleanup_stale_app_flow_requests, cleanup_test_data, sample_verification_kwargs
+from tests.integration.dummy_document_helpers import dummy_customer, require_pdf, write_preview_bytes
 
 APP_FLOW_PREVIEW_ROOT = (
     Path(__file__).resolve().parent.parent / "output_preview" / "app_flow"
 )
 
-APP_FLOW_LAB = "SLS/26/901"
+APP_FLOW_LAB = "SLS/26/901"  # legacy; new runs use unique LAB/APP/* codes
 APP_FLOW_PROTOCOL_NO = "P-APP-001"
 APP_FLOW_CUSTOMER_NAME = "App Flow Test Customer Pvt Ltd"
 GENERATED_BY = "App Flow Integration Test"
@@ -59,6 +70,15 @@ GENERATED_AT = "21/07/2026 12:00"
 _ANALYSIS_DATE = date(2026, 7, 22)
 _RECEIVED_DATE = date(2026, 7, 21)
 _REQUEST_DATE = date(2026, 7, 21)
+
+_FOOD_JAGGERY_LOGO = ["moisture", "total_ash", "acid_insoluble_ash", "added_color"]
+_FOOD_JAGGERY_NOLOGO = [
+    "invert_sugar",
+    "reducing_sugar",
+    "sucrose",
+    "sulphated_ash",
+]
+_FOOD_JAGGERY_KEYS = _FOOD_JAGGERY_LOGO + _FOOD_JAGGERY_NOLOGO + ["sulphur_dioxide"]
 
 
 def ensure_app_flow_dirs(category: str) -> dict[str, Path]:
@@ -74,55 +94,44 @@ def ensure_app_flow_dirs(category: str) -> dict[str, Path]:
     return out
 
 
-def _verification() -> dict:
-    return sample_verification_kwargs(verify_lab_code=APP_FLOW_LAB)
+def _new_app_flow_lab_code() -> str:
+    return f"LAB/APP/{uuid.uuid4().hex[:8].upper()}"
 
 
-def _food_moisture_inputs() -> dict[str, dict[str, Any]]:
-    return {
-        "moisture": {
-            "empty_dish": "50.0",
-            "w1": "55.0",
-            "w": "5.0",
-            "w2": "54.8235",
-        },
-    }
-
-
-def _water_ph_inputs() -> dict[str, dict[str, Any]]:
-    return {"ph": {"ph_value": "7.320"}}
-
-
-def _micro_inputs() -> dict[str, dict[str, Any]]:
-    keys = ["total_plate_count", "e_coli"]
-    all_inputs = {
-        "total_plate_count": {"result_value": "3.0 x 10³ cfu/gm"},
-        "t_coliform": {"result_value": "Absent"},
-        "e_coli": {"result_value": "Absent"},
-        "salmonella": {"result_value": "Absent"},
-        "staphylococcus_aureus": {"result_value": "Absent"},
-        "yeast_and_mould": {"result_value": "< 10 cfu/gm"},
-    }
-    return {k: all_inputs[k] for k in keys}
+def _verification(lab_code: str) -> dict:
+    return sample_verification_kwargs(verify_lab_code=lab_code)
 
 
 def analyst_inputs_for_category(category: str) -> dict[str, dict[str, Any]]:
     cat = normalize_category(category)
     if cat == CATEGORY_WATER:
-        return _water_ph_inputs()
+        return water_analyst_inputs()
     if cat == CATEGORY_MICRO:
-        return _micro_inputs()
-    return _food_moisture_inputs()
+        return micro_analyst_inputs()
+    raw = jaggery_analyst_inputs()
+    return {k: raw[k] for k in _FOOD_JAGGERY_KEYS if k in raw}
+
+
+def expected_test_key_count(category: str) -> int:
+    cat = normalize_category(category)
+    if cat == CATEGORY_WATER:
+        return len(WATER_TEST_KEYS) + len(WATER_MICRO_TEST_KEYS)
+    if cat == CATEGORY_MICRO:
+        return len(MICRO_TEST_KEYS)
+    return len(_FOOD_JAGGERY_KEYS)
 
 
 def category_sample_row(
     category: str,
     chem_analyst_id: int,
     micro_analyst_id: int,
+    *,
+    lab_code: str,
 ) -> SampleRow:
-    verify = _verification()
+    verify = _verification(lab_code)
     cat = normalize_category(category)
     if cat == CATEGORY_WATER:
+        water_keys = list(WATER_TEST_KEYS) + list(WATER_MICRO_TEST_KEYS)
         return SampleRow(
             sr_no=1,
             sample_name="App Flow Potable Water",
@@ -130,7 +139,7 @@ def category_sample_row(
             quantity="1 lit",
             parameters="Drinking Water",
             category=CATEGORY_WATER,
-            test_keys=["ph"],
+            test_keys=water_keys,
             assigned_analyst_id=chem_analyst_id,
             assigned_micro_analyst_id=micro_analyst_id,
             protocol_no=APP_FLOW_PROTOCOL_NO,
@@ -138,10 +147,10 @@ def category_sample_row(
             **verify,
         )
     if cat == CATEGORY_MICRO:
-        micro_keys = ["total_plate_count", "e_coli"]
+        micro_keys = list(MICRO_TEST_KEYS)
         return SampleRow(
             sr_no=1,
-            sample_name="App Flow Paneer Gravy",
+            sample_name="Cooked Food: Paneer Gravy",
             quantity="250 gm",
             parameters="Cooked food",
             category=CATEGORY_MICRO,
@@ -153,16 +162,17 @@ def category_sample_row(
         )
     return SampleRow(
         sr_no=1,
-        sample_name="App Flow Jaggery",
+        sample_name="Jaggery",
         batch_code="B-APP-01",
-        quantity="500 g",
+        quantity="900 g",
         parameters="FSSAI",
         parameters_select="FSSAI",
         package_type="fssai",
         category=CATEGORY_FOOD,
-        test_keys=["moisture"],
-        tests_with_logo=["moisture"],
-        report_format="with_logo",
+        test_keys=list(_FOOD_JAGGERY_KEYS),
+        tests_with_logo=list(_FOOD_JAGGERY_LOGO),
+        tests_without_logo=list(_FOOD_JAGGERY_NOLOGO),
+        report_format=REPORT_FORMAT_BOTH,
         assigned_analyst_id=chem_analyst_id,
         protocol_no=APP_FLOW_PROTOCOL_NO,
         storage_temperature=storage_temperature_for_save("Room Temp", ""),
@@ -170,11 +180,11 @@ def category_sample_row(
     )
 
 
-def _ctr_test_request(gst: str, sample: SampleRow) -> TestRequestData:
+def _ctr_test_request(gst: str, sample: SampleRow, lab_code: str) -> TestRequestData:
     return TestRequestData(
         customer=dummy_customer(gst, name=APP_FLOW_CUSTOMER_NAME),
         request_date=_REQUEST_DATE,
-        lab_code=APP_FLOW_LAB,
+        lab_code=lab_code,
         number_of_samples=1,
         sampling_by_lab=True,
         storage_temperature="4°C",
@@ -185,8 +195,12 @@ def _ctr_test_request(gst: str, sample: SampleRow) -> TestRequestData:
     )
 
 
-def save_reception_request(gst: str, sample: SampleRow) -> TestRequestData:
-    saved = save_test_request(_ctr_test_request(gst, sample), actor=None)
+def save_reception_request(
+    gst: str,
+    sample: SampleRow,
+    lab_code: str,
+) -> TestRequestData:
+    saved = save_test_request(_ctr_test_request(gst, sample, lab_code), actor=None)
     loaded = get_test_request(saved.request_id)
     if loaded is None:
         raise RuntimeError("save_test_request did not persist request")
@@ -232,30 +246,15 @@ def write_bundle_files(
     pdf_filename: str | None = None,
 ) -> tuple[Path, Path]:
     """Write DOCX and PDF; returns (docx_path, pdf_path)."""
-    docx_path = out_dir / _safe_filename(docx_filename)
-    docx_path.write_bytes(docx_bytes)
+    docx_path = write_preview_bytes(out_dir, docx_filename, docx_bytes)
     if pdf_bytes is None:
         raise ValueError("pdf_bytes required")
     if pdf_filename:
         pdf_name = _safe_filename(pdf_filename)
     else:
         pdf_name = docx_path.stem + ".pdf"
-    pdf_path = out_dir / pdf_name
-    pdf_path.write_bytes(pdf_bytes)
+    pdf_path = write_preview_bytes(out_dir, pdf_name, pdf_bytes)
     return docx_path, pdf_path
-
-
-def require_pdf(
-    pdf_bytes: bytes | None,
-    pdf_error: str | None,
-    label: str,
-) -> bytes:
-    if pdf_bytes is not None and pdf_bytes[:4] == b"%PDF":
-        return pdf_bytes
-    detail = format_word_conversion_error(pdf_error) if pdf_error else "no PDF bytes"
-    pytest.fail(
-        f"{label} PDF required (install Microsoft Word or LibreOffice): {detail}"
-    )
 
 
 def _appearance_for_category(category: str) -> str:
@@ -305,14 +304,57 @@ def _reviewer_field_map(
                 "customer_addr": customer_block,
                 "batch_no": sample.batch_code or "B-APP-01",
                 "lab_code": sample.lab_code or APP_FLOW_LAB,
-                "tests_processed": "FSSAI panel",
+                "tests_processed": (sample.parameters or "FSSAI").strip() or "FSSAI",
                 "location": "Client site",
                 "sampling_method": "Random",
-                "remark": "App flow integration test",
+                "remark": (
+                    "The sample given for analysis confirm to the specifications of "
+                    "FSSAI 2006, Rules and Regulations as per the above tests processed."
+                ),
                 "disclaimer": "Report valid for submitted sample only.",
             }
         )
     return fields
+
+
+def write_category_manifest(
+    category: str,
+    paths: dict[str, tuple[Path, Path]],
+    *,
+    lab_code: str,
+    sample_code: str,
+    sample_name: str,
+    parameters: str,
+    test_keys: list[str],
+) -> Path:
+    """Write manifest.json and stable *_latest.* copies for visual QA."""
+    base = APP_FLOW_PREVIEW_ROOT / category
+    base.mkdir(parents=True, exist_ok=True)
+    generated_at = datetime.now(timezone.utc).isoformat()
+    files: dict[str, dict[str, str]] = {}
+    for kind, (docx_path, pdf_path) in paths.items():
+        files[kind] = {
+            "docx": str(docx_path.resolve()),
+            "pdf": str(pdf_path.resolve()),
+        }
+        for path in (docx_path, pdf_path):
+            latest_name = f"{category}_{kind}_latest{path.suffix.lower()}"
+            shutil.copy2(path, base / latest_name)
+
+    manifest = {
+        "category": category,
+        "lab_code": lab_code,
+        "sample_code": sample_code,
+        "sample_name": sample_name,
+        "parameters": parameters,
+        "test_keys": test_keys,
+        "test_key_count": len(test_keys),
+        "generated_at": generated_at,
+        "files": files,
+    }
+    manifest_path = base / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return manifest_path
 
 
 def generate_reviewer_report(
@@ -358,11 +400,19 @@ def run_app_flow_for_category(
     category: str,
     chem_analyst_id: int,
     micro_analyst_id: int,
-) -> dict[str, tuple[Path, Path]]:
+) -> dict[str, Any]:
     """Reception → Analyst → Reviewer document generation; returns written paths."""
+    cleanup_test_data(gst=gst)
+    cleanup_stale_app_flow_requests()
+    lab_code = _new_app_flow_lab_code()
     dirs = ensure_app_flow_dirs(category)
-    sample_row = category_sample_row(category, chem_analyst_id, micro_analyst_id)
-    request_data = save_reception_request(gst, sample_row)
+    sample_row = category_sample_row(
+        category,
+        chem_analyst_id,
+        micro_analyst_id,
+        lab_code=lab_code,
+    )
+    request_data = save_reception_request(gst, sample_row, lab_code)
 
     ctr_docx, ctr_pdf, ctr_docx_name, ctr_pdf_name, ctr_err = generate_ctr_documents(
         request_data,
@@ -421,8 +471,25 @@ def run_app_flow_for_category(
         final.pdf_filename,
     )
 
-    return {
+    path_map = {
         "ctr": ctr_paths,
         "protocol": proto_paths,
         "final_report": final_paths,
+    }
+    saved_keys = sorted({r.test_key for r in results})
+    sample_row0 = request_data.samples[0]
+    manifest_path = write_category_manifest(
+        category,
+        path_map,
+        lab_code=lab_code,
+        sample_code=sample_code,
+        sample_name=(sample_row0.sample_name or "").strip(),
+        parameters=(sample_row0.parameters or "").strip(),
+        test_keys=saved_keys,
+    )
+
+    return {
+        **path_map,
+        "manifest": manifest_path,
+        "test_keys": saved_keys,
     }

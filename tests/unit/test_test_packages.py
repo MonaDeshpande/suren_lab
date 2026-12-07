@@ -63,7 +63,7 @@ def test_package_display_label():
 
     assert package_display_label("Jaggery", PACKAGE_TYPE_FSSAI) == (
 
-        "Jaggery — FSSAI — tests to be conducted"
+        "Jaggery — test package"
 
     )
 

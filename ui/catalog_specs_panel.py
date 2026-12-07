@@ -9,8 +9,10 @@ from __future__ import annotations
 import streamlit as st
 
 from services.catalog_specs import list_all_specs, list_spec_versions, update_spec
-from services.protocols.test_catalog import SAMPLE_CATEGORIES
+from services.custom_formulas import list_formulas
+from services.protocols.test_catalog import SAMPLE_CATEGORIES, TEST_CATALOG, get_test
 from ui.components import edit_reason_field, render_section_title, require_edit_reason
+from ui.formula_display_helpers import formula_display_preview_html
 
 
 def _version_summary(snapshot: dict) -> str:
@@ -30,14 +32,50 @@ def _version_summary(snapshot: dict) -> str:
     return " · ".join(bits) if bits else "—"
 
 
+def _render_word_layout_upload(test_key: str, test_name: str) -> None:
+    """Upload the observation Word block for this inbuilt test. A new file replaces the old one."""
+    from services.formula_layouts import inbuilt_layout_filename, save_inbuilt_layout
+
+    render_section_title("Word layout")
+    st.caption(
+        "Upload only this test's observation block, not the laboratory header or signature footer. "
+        "Put placeholders in the cells that should change: {{W}}, {{RESULT}}, {{UNIT}}, {{NITROGEN}}, "
+        "{{WORKED}}, or any input key such as {{BR_BLANK}}. "
+        "Uploading again for this test replaces the previous file."
+    )
+    current = inbuilt_layout_filename(test_key)
+    if current:
+        st.caption(f"Current file: {current}")
+    else:
+        st.caption("No Word layout saved for this test.")
+    uploaded = st.file_uploader(
+        "Word layout (.docx)",
+        type=["docx"],
+        key=f"catalog_layout_{test_key}",
+        label_visibility="collapsed",
+    )
+    if st.button("Save Word layout", key=f"catalog_layout_save_{test_key}"):
+        try:
+            if uploaded is None:
+                raise ValueError("Choose a .docx file to upload.")
+            data = uploaded.getvalue()
+            if not data:
+                raise ValueError("Choose a .docx file to upload.")
+            save_inbuilt_layout(test_key, uploaded.name or "layout.docx", data)
+            st.success(f"Saved the Word layout for {test_name}. The previous file was replaced.")
+            st.rerun()
+        except Exception as exc:  # noqa: BLE001
+            st.error(str(exc))
+
+
 def render_catalog_specs_panel(actor) -> None:
     """Edit catalog_test_specs rows (Admin only)."""
-    render_section_title(
-        "Test catalog — methods & limits",
+    st.caption(
         "Database source of truth for built-in Food, Water, and Micro tests. "
         "Each save creates a new version; the live row is always the latest. "
-        "Custom formulas are managed separately.",
+        "Custom formulas are managed in section 5."
     )
+    render_section_title("Select a test")
 
     cat_keys = list(SAMPLE_CATEGORIES.keys())
     cat_labels = [SAMPLE_CATEGORIES[k] for k in cat_keys]
@@ -67,6 +105,46 @@ def render_catalog_specs_panel(actor) -> None:
         f"**Key:** `{spec.test_key}` · **Category:** {spec.category} · "
         f"**Version:** {spec.version_label}"
     )
+
+    if spec.test_key in TEST_CATALOG:
+        built_in = get_test(spec.test_key)
+        render_section_title("Inbuilt formula")
+        st.markdown(
+            formula_display_preview_html(built_in.formula_display or "—"),
+            unsafe_allow_html=True,
+        )
+        if built_in.inputs:
+            render_section_title("Worksheet inputs")
+            st.dataframe(
+                [
+                    {
+                        "Key": f.key,
+                        "Label": f.label,
+                        "Unit": f.unit or "—",
+                        "Required": "Yes" if f.required else "No",
+                    }
+                    for f in built_in.inputs
+                ],
+                use_container_width=True,
+                hide_index=True,
+            )
+        active_custom = [
+            f
+            for f in list_formulas(active_only=True)
+            if (f.base_test_key or f.test_key) == spec.test_key
+        ]
+        if active_custom:
+            st.markdown("**Customised formula(s) active for this test**")
+            for cf in active_custom:
+                st.caption(f"{cf.name} — {cf.version_label}")
+                st.markdown(
+                    formula_display_preview_html(cf.formula_display or "—"),
+                    unsafe_allow_html=True,
+                )
+                if cf.expression:
+                    st.code(cf.expression, language=None)
+
+    _render_word_layout_upload(spec.test_key, spec.test_name)
 
     is_water = spec.category == "water"
     with st.form("catalog_spec_edit_form"):

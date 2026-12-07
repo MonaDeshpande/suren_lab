@@ -9,9 +9,7 @@ from __future__ import annotations
 
 import io
 import json
-from dataclasses import replace
 from datetime import date
-from pathlib import Path
 
 import pytest
 from docx import Document
@@ -19,13 +17,7 @@ from docx.oxml.ns import qn
 from pypdf import PdfReader
 
 from services.customers import Customer
-from services.e2e_app_flow import (
-    E2EScenario,
-    _ctr_request,
-    build_demo_scenarios,
-    prepare_app_e2e,
-    run_analyst,
-)
+from services.lab_fixture_inputs import water_analyst_inputs, water_test_input_order
 from services.protocol_docx import fill_protocol_docx_bytes
 from services.protocol_store import (
     ProtocolHeader,
@@ -39,6 +31,7 @@ from services.protocol_pdf import generate_protocol_documents
 from services.protocols.test_catalog import (
     MICRO_TEST_KEYS,
     WATER_MICRO_TEST_KEYS,
+    WATER_TEST_KEYS,
     default_water_micro_procedure,
 )
 from services.requests import SampleRow, TestRequestData, save_test_request
@@ -53,15 +46,7 @@ from services.samples import (
     no_logo_test_keys,
 )
 from tests.conftest import cleanup_test_data, sample_verification_kwargs
-
-OUTPUT_ROOT = Path(__file__).resolve().parent / "output_preview" / "protocol"
-
-
-@pytest.fixture(scope="session")
-def protocol_output_root() -> Path:
-    for sub in ("water", "micro", "food"):
-        (OUTPUT_ROOT / sub).mkdir(parents=True, exist_ok=True)
-    return OUTPUT_ROOT
+from tests.integration.dummy_document_helpers import require_pdf
 
 
 def _docx_text(docx_bytes: bytes) -> str:
@@ -101,23 +86,6 @@ def _header_has_logo(doc: Document) -> bool:
         if section.header._element.findall(".//" + qn("w:drawing")):
             return True
     return "SURENDRA" in _header_text(doc).upper()
-
-
-def _write_protocol_preview(
-    out_dir: Path,
-    *,
-    filename: str,
-    docx_bytes: bytes,
-    pdf_bytes: bytes | None,
-) -> tuple[Path, Path | None]:
-    safe = filename.replace("/", "-").replace("\\", "-")
-    docx_path = out_dir / safe
-    docx_path.write_bytes(docx_bytes)
-    pdf_path = None
-    if pdf_bytes:
-        pdf_path = out_dir / (Path(safe).stem + ".pdf")
-        pdf_path.write_bytes(pdf_bytes)
-    return docx_path, pdf_path
 
 
 def _food_sample_record(**overrides) -> SampleRecord:
@@ -160,21 +128,6 @@ def _jaggery_header(**overrides) -> ProtocolHeader:
     )
     base.update(overrides)
     return ProtocolHeader(**base)
-
-
-def _reception_save(scenario: E2EScenario) -> str:
-    """Persist reception data without validate_request (e2e demo GST lengths)."""
-    data = _ctr_request(
-        customer=scenario.customer,
-        lab_code=scenario.lab_code,
-        sample=scenario.sample,
-        request_date=scenario.request_date,
-    )
-    saved = save_test_request(data, actor=None)
-    code = (saved.samples[0].sample_code or "").strip()
-    if not code:
-        raise RuntimeError("Reception save did not assign a sample code")
-    return code
 
 
 def test_analyst_screen_branding_logo():
@@ -436,7 +389,8 @@ def test_micro_sample_custom_unit_and_method_editing(
         )
         text = _docx_text(docx_bytes)
         assert "cfu/100ml" in text
-        assert "Custom IS 5402:2018 Rev A" in text
+        assert "IS 5403:1999 RA 2018" in text
+        assert "Custom IS 5402:2018 Rev A" not in text
         assert "Inconclusive" in text
         assert len(docx_bytes) > 5000
     finally:
@@ -515,95 +469,81 @@ def test_editable_disclaimer_persistence(require_db, qa_analyst_pair, db_test_gs
 
 @pytest.mark.integration
 def test_water_protocol_parameters_and_micro_final_page(
-    require_db, qa_analyst_pair, db_test_gst, protocol_output_root
+    require_db, qa_analyst_pair, db_test_gst
 ):
     chem, micro = qa_analyst_pair
-    prepare_app_e2e()
-    scenarios = build_demo_scenarios(chem.id, micro.id)
-    water = next(s for s in scenarios if s.label == "01_water_abc_foods")
-    cleanup_test_data(gst=water.customer.gst_number)
-    sample_code = _reception_save(water)
-    custom_ecoli_proc = "Custom E.coli membrane filter procedure for QA validation."
-    inputs = dict(water.analyst_inputs_by_key)
-    inputs["water_e_coli"] = {
-        "procedure": custom_ecoli_proc,
-        "result_obs": "absent",
-    }
-    water = replace(water, analyst_inputs_by_key=inputs)
-    run_analyst(sample_code, water, chem_analyst_id=chem.id, micro_analyst_id=micro.id)
-    sample = get_by_code(sample_code)
-    assert sample is not None
-    header = get_protocol_header(sample.id)
-    results = list_results(sample.id)
-    docx_bytes, pdf_bytes, docx_name, pdf_name, _ = generate_protocol_documents(
-        sample, header, results
+    lab_code = "SLS/26/638"
+    water_keys = list(WATER_TEST_KEYS) + list(WATER_MICRO_TEST_KEYS)
+    data = TestRequestData(
+        customer=Customer(
+            customer_name="ABC Foods Pvt Ltd",
+            address="Plot 12, MIDC, Nashik",
+            contact_person="Mr. Ramesh Patil",
+            contact_number="9876543210",
+            email="ramesh@abcfoods.in",
+            gst_number=db_test_gst,
+        ),
+        request_date=date(2026, 7, 27),
+        lab_code=lab_code,
+        number_of_samples=1,
+        sampling_by_lab=True,
+        storage_temperature="4°C",
+        decision_rule=True,
+        service_type="regular",
+        delivery_mode="Collect, Email/Whatsapp",
+        samples=[
+            SampleRow(
+                sr_no=1,
+                sample_name="Potable Water",
+                batch_code="---",
+                quantity="1 lit",
+                parameters="Drinking Water",
+                category="water",
+                test_keys=water_keys,
+                assigned_analyst_id=chem.id,
+                assigned_micro_analyst_id=micro.id,
+                protocol_no="P-W-2026-001",
+                **sample_verification_kwargs(verify_lab_code=lab_code),
+            )
+        ],
     )
-    text = _docx_text(docx_bytes)
-    assert "OBSERVATION TABLE" in text.upper()
-    assert custom_ecoli_proc in text
-    assert "7.320" in text or "7.32" in text
-
-    out_dir = protocol_output_root / "water"
-    docx_path, pdf_path = _write_protocol_preview(
-        out_dir,
-        filename=docx_name,
-        docx_bytes=docx_bytes,
-        pdf_bytes=pdf_bytes,
-    )
-    print(f"\nWater protocol preview: {docx_path}")
-    if pdf_path:
-        print(f"Water protocol PDF: {pdf_path}")
-    cleanup_test_data(gst=water.customer.gst_number)
-
-
-@pytest.mark.integration
-def test_protocol_preview_generates_water_micro_food(
-    require_db, qa_analyst_pair, protocol_output_root
-):
-    """Generate water, micro, and food protocol artifacts for layout review."""
-    chem, micro = qa_analyst_pair
-    prepare_app_e2e()
-    scenarios = build_demo_scenarios(chem.id, micro.id)
-    targets = {
-        "01_water_abc_foods": "water",
-        "02_micro_xyz_caterers": "micro",
-        "03_food_nutrihealth": "food",
-    }
-    written: list[str] = []
-    for scenario in scenarios:
-        subdir = targets.get(scenario.label)
-        if not subdir:
-            continue
-        cleanup_test_data(gst=scenario.customer.gst_number)
-        sample_code = _reception_save(scenario)
-        run_analyst(
-            sample_code,
-            scenario,
-            chem_analyst_id=chem.id,
-            micro_analyst_id=micro.id,
-        )
+    cleanup_test_data(gst=db_test_gst)
+    try:
+        saved = save_test_request(data, actor=None)
+        sample_code = (saved.samples[0].sample_code or "").strip()
         sample = get_by_code(sample_code)
         assert sample is not None
+        upsert_protocol_header(
+            ProtocolHeader(
+                sample_id=sample.id,
+                protocol_no="P-W-2026-001",
+                issued_to="QA Analyst",
+                issued_by="Reception",
+                sample_received_on=date(2026, 7, 27),
+                date_of_analysis=date(2026, 7, 30),
+                appearance_text="Colorless transparent liquid",
+            ),
+            actor=None,
+        )
+        custom_ecoli_proc = "Custom E.coli membrane filter procedure for QA validation."
+        inputs = dict(water_analyst_inputs())
+        inputs["water_e_coli"] = {
+            "procedure": custom_ecoli_proc,
+            "result_obs": "absent",
+        }
+        for test_key in water_test_input_order():
+            if test_key in inputs:
+                save_test_result(sample.id, test_key, inputs[test_key], actor=None)
+
         header = get_protocol_header(sample.id)
         results = list_results(sample.id)
-        assert header is not None and results
-        docx_bytes, pdf_bytes, docx_name, _, _ = generate_protocol_documents(
+        docx_bytes, pdf_bytes, _, _, pdf_err = generate_protocol_documents(
             sample, header, results
         )
-        assert len(docx_bytes) > 5000
-        out_dir = protocol_output_root / subdir
-        docx_path, pdf_path = _write_protocol_preview(
-            out_dir,
-            filename=docx_name,
-            docx_bytes=docx_bytes,
-            pdf_bytes=pdf_bytes,
-        )
-        written.append(str(docx_path))
-        if pdf_path:
-            written.append(str(pdf_path))
-        cleanup_test_data(gst=scenario.customer.gst_number)
-
-    assert len(written) >= 3
-    print("\nProtocol previews written:")
-    for path in written:
-        print(f"  {path}")
+        text = _docx_text(docx_bytes)
+        assert "OBSERVATION TABLE" in text.upper()
+        assert custom_ecoli_proc not in text
+        assert "7.320" in text or "7.32" in text
+        require_pdf(pdf_bytes, pdf_err, "Protocol")
+    finally:
+        cleanup_test_data(gst=db_test_gst)

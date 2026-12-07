@@ -33,7 +33,7 @@ def test_admin_can_create_draft_but_not_activate_until_validated(require_db):
         "Test",
         "%",
         CATEGORY_FOOD,
-        "fssai",
+        None,
         "Test % = ((W1 - W2) * 100) / W",
         "((W1 - W2) * 100) / W",
         [

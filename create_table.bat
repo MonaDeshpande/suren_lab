@@ -27,7 +27,7 @@ if %ERRORLEVEL%==0 (
     )
 )
 
-echo [1/3] Checking Python...
+echo [1/4] Checking Python...
 %PY% --version
 if errorlevel 1 (
     echo [ERROR] Could not run Python.
@@ -35,8 +35,24 @@ if errorlevel 1 (
     exit /b 1
 )
 
+if not exist ".env" (
+    if exist ".env.example" (
+        copy /Y ".env.example" ".env" >nul
+        echo Created .env from .env.example — edit if needed.
+    ) else (
+        echo [WARN] No .env file. Copy .env.example to .env and set DB password.
+    )
+)
+
 echo.
-echo [2/3] Ensuring PostgreSQL is reachable...
+echo [2/4] Ensuring Python dependencies...
+%PY% -m pip install -r requirements.txt -q
+if errorlevel 1 (
+    echo [WARN] pip install reported a problem. Continuing anyway...
+)
+
+echo.
+echo [3/4] Ensuring PostgreSQL is reachable...
 docker compose ps
 docker exec sls_lab_db psql -U sls_user -d sls_lab -c "SELECT 1;" >nul 2>&1
 if errorlevel 1 (
@@ -46,7 +62,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo [3/3] Creating / updating tables...
+echo [4/4] Creating / updating tables...
 set "PYTHONPATH=%CD%;%PYTHONPATH%"
 %PY% scripts/table_creation.py
 if errorlevel 1 (
@@ -57,7 +73,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo Done. For first login, run:  %PY% scripts/seed_admin.py
+echo Done. For first login, double-click seed_admin.bat once.
 echo.
 pause
 endlocal

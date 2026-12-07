@@ -9,6 +9,45 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 import re
 
+_LIMIT_START_RE = re.compile(r"^(<=|>=|≤|≥|<|>)")
+_LIMIT_RE = re.compile(
+    r"^(<=|>=|≤|≥|<|>)\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))$"
+)
+_LIMIT_OPS = {"≤": "<=", "≥": ">="}
+
+
+def parse_comparison_result(text: str) -> str | None:
+    """
+    Normalize a direct-result limit such as '< 1' or '≤0.5'.
+
+    Returns None when *text* is not a comparison (including plain numbers and
+    blanks) so callers can keep the numeric path. Raises ValueError when the
+    text starts with a comparison symbol but is not a valid limit.
+    """
+    raw = (text or "").strip()
+    if not raw or _LIMIT_START_RE.match(raw) is None:
+        return None
+    match = _LIMIT_RE.match(raw)
+    if match is None:
+        raise ValueError("Enter a number or a limit such as <1")
+    op = _LIMIT_OPS.get(match.group(1), match.group(1))
+    return f"{op}{match.group(2)}"
+
+
+def numeric_text_for_decimals(text: str) -> str:
+    """Numeric portion of a limit, or the original text when it is not one."""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    try:
+        shown = parse_comparison_result(raw)
+    except ValueError:
+        return raw
+    if shown is None:
+        return raw
+    match = _LIMIT_RE.match(raw)
+    return match.group(2) if match else raw
+
 
 def decimal_places(text: str) -> int:
     """Count digits after the decimal point in a numeric string."""
@@ -26,8 +65,11 @@ def decimal_places(text: str) -> int:
 
 
 def validate_max_decimals(text: str, max_places: int = 4) -> None:
-    """Raise ValueError when a numeric string exceeds max decimal places."""
-    raw = (text or "").strip()
+    """Raise ValueError when a numeric string exceeds max decimal places.
+
+    A leading comparison symbol is ignored, so '<1.23456' is checked as '1.23456'.
+    """
+    raw = numeric_text_for_decimals(text)
     if not raw:
         return
     try:

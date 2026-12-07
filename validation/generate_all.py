@@ -13,6 +13,8 @@ from pathlib import Path
 
 from validation.inventory import PROJECT_ROOT, build_inventory
 from validation.writers import (
+    write_architecture,
+    write_fs_ds,
     write_iq,
     write_oq,
     write_pq,
@@ -57,11 +59,13 @@ def main() -> int:
     print("[2/3] Writing Word documents...")
     writers = [
         ("URS", write_urs),
+        ("FS/DS", write_fs_ds),
         ("Risk Assessment", write_risk),
         ("IQ", write_iq),
         ("OQ", write_oq),
         ("PQ", write_pq),
         ("SOP", write_sop),
+        ("Architecture Overview", write_architecture),
     ]
     created: list[Path] = []
     try:
@@ -75,10 +79,14 @@ def main() -> int:
 
     print()
     print("[3/3] Done.")
-    print(f"Created {len(created)} documents in:")
-    print(f"  {out_dir}")
+    print(f"Created {len(created)} documents.")
+    print(f"  Validation pack: {out_dir}")
     for p in created:
-        print(f"  - {p.name}")
+        if p.parent.resolve() == out_dir.resolve():
+            print(f"  - {p.name}")
+    arch = root / "docs" / "ARCHITECTURE_Application_Overview.docx"
+    if arch.exists():
+        print(f"  Architecture (primary): {arch}")
     print()
     print("Status: DRAFT - review and sign off before use as controlled records.")
     return 0

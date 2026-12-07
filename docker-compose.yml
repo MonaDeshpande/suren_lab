@@ -10,7 +10,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-sls_lab}
       POSTGRES_USER: ${POSTGRES_USER:-sls_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sls_secure_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
       # Host 5433 → container 5432 (avoids clash with local Windows Postgres on 5432)
       - "5433:5432"

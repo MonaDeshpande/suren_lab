@@ -168,7 +168,7 @@
 
 ---
 
-## TC-REV-015 — Water final report uses Water test report.docx layout
+## TC-REV-015 — Water final report uses Water test report template
 
 | Field | Value |
 |-------|-------|
@@ -176,7 +176,7 @@
 | **Type** | Positive |
 | **Preconditions** | Water sample with protocol header + ≥1 saved result |
 | **Steps** | Open Reviewer; enter Condition, Appearance, IS 10500 limits if needed; **Generate Final Report**; download Word (and PDF if Word available). |
-| **Expected** | Output matches `reference/Water test report.docx`: Chemical + Elemental on page 1, Physical on page 2, Microbiological section with **blank results** (T. Coli form, E. coli). `calcium_caco3` not on report. IS 10500 Desirable/Permissible columns populated. Chemical and Physical/Micro **Report No** fields default to the same sample code (or `{sample_code}/01` vs `/02` when format is Both). Status → `reported`. |
+| **Expected** | DOCX layout matches `reference/Water test report_template.docx`: Chemical + Elemental, Physical, and Microbiological sections with fixed test names, methods, and default IS limits from the template. **Results** from analyst protocol; **Desirable / Permissible** editable on Reviewer before generate (value-only fill). Micro rows show Present/Absent when protocol results exist; otherwise blank. `calcium_caco3` not on report. Chemical and Physical/Micro **Report No** fields default to the same sample code (or `{sample_code}/01` vs `/02` when format is Both). Status → `reported`. |
 | **Automated** | `test_water_report_docx.py::TestWaterReportDocx` |
 
 ---
@@ -189,7 +189,7 @@
 | **Type** | Positive |
 | **Preconditions** | Micro sample with protocol header + >=1 saved result |
 | **Steps** | Open Reviewer; enter Condition / Customer Sample ID / Report No; preview fixed Limits and Methods; **Generate Final Report**; download Word (and PDF if Word available). |
-| **Expected** | DOCX layout matches `reference/Micro Test Report.htm`: TEST REPORT title, QSF 7.8.2, metadata table, **Microbiological Test** section with 6 rows (Name / Result / Limits / Method). Limits and methods are catalog-fixed; only Results from analyst. Default **Report No** is the sample code (plus `/01` or `/02` when format is Both). Status -> `reported`. |
+| **Expected** | DOCX layout matches `reference/Micro Test Report_template.docx`: TEST REPORT title, QSF 7.8.2, metadata table, **Microbiological Test** section with fixed test names in the template. **Results** from analyst protocol; **Limits** and **Method of Analysis** editable on Reviewer before generate. Default **Report No** is the sample code (plus `/01` or `/02` when format is Both). Status -> `reported`. |
 | **Automated** | `test_micro_report.py` |
 
 ---

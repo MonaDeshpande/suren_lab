@@ -7,8 +7,18 @@ from unittest.mock import patch
 import pytest
 
 from services.customers import ContactPerson, Customer
-from ui.components import apply_customer_to_session, read_customer_from_session
-from ui.customer_master_panel import _validate_customer_for_save
+from ui.components import (
+    apply_customer_to_session,
+    customer_picker_option_label,
+    read_customer_from_session,
+)
+from ui.customer_master_panel import (
+    NEW_CUSTOMER_CHOICE,
+    _validate_customer_for_save,
+    assign_save_customer_id,
+    clear_loaded_customer_for_new_entry,
+    resolve_customer_master_edit,
+)
 
 
 class TestReadCustomerFromSession:
@@ -96,3 +106,87 @@ class TestValidateCustomerForSave:
             )
         )
         assert any("contact 1" in e.lower() for e in errors)
+
+
+def _customer(customer_id: int, name: str = "Acme Foods") -> Customer:
+    return Customer(
+        id=customer_id,
+        customer_name=name,
+        address="123 Main St",
+        contact_number="9876543210",
+        contact_person="Jitendra",
+        email="",
+        gst_number="",
+    )
+
+
+class TestCreateVsEdit:
+    def test_loaded_customer_is_an_edit(self):
+        loaded = _customer(7)
+        record, editing = resolve_customer_master_edit(
+            creating_new=False,
+            gst_customer=None,
+            loaded_customer=loaded,
+        )
+        assert editing is True
+        assert record is loaded
+
+    def test_gst_match_is_an_edit_even_on_new_customer(self):
+        match = _customer(3, name="GST Co")
+        record, editing = resolve_customer_master_edit(
+            creating_new=True,
+            gst_customer=match,
+            loaded_customer=None,
+        )
+        assert editing is True
+        assert record is match
+
+    def test_new_customer_ignores_stale_prefill(self):
+        record, editing = resolve_customer_master_edit(
+            creating_new=True,
+            gst_customer=None,
+            loaded_customer=None,
+        )
+        assert editing is False
+        assert record is None
+
+    def test_new_choice_clears_loaded_id_once(self):
+        state = {
+            "cust_master_customer_id": 42,
+            "_prefill_customer_key": 42,
+            "f_customer_name": "Jitendra",
+            "f_contact_number": "9876543214",
+            "ctr_c1_name": "Jitendra",
+        }
+        assert clear_loaded_customer_for_new_entry(state, creating_new=True) is True
+        assert "cust_master_customer_id" not in state
+        assert state["f_customer_name"] == ""
+        assert state["_prefill_customer_key"] == "new"
+
+        state["f_customer_name"] = "Fresh Customer"
+        assert clear_loaded_customer_for_new_entry(state, creating_new=True) is False
+        assert state["f_customer_name"] == "Fresh Customer"
+
+    def test_selecting_existing_customer_keeps_loaded_id(self):
+        state = {"cust_master_customer_id": 42, "f_customer_name": "Acme"}
+        assert (
+            clear_loaded_customer_for_new_entry(state, creating_new=False) is False
+        )
+        assert state["cust_master_customer_id"] == 42
+        assert state["f_customer_name"] == "Acme"
+
+    def test_create_save_drops_stale_id(self):
+        customer = _customer(42)
+        assign_save_customer_id(customer, None)
+        assert customer.id is None
+
+    def test_update_save_uses_matched_row(self):
+        customer = _customer(99)
+        matched = _customer(7)
+        assign_save_customer_id(customer, matched)
+        assert customer.id == 7
+
+    def test_picker_label_matches_new_customer_constant(self):
+        assert NEW_CUSTOMER_CHOICE == "— New customer —"
+        label = customer_picker_option_label(_customer(7, name="Acme"))
+        assert label == "Acme  |  GST:   (#7)"

@@ -16,13 +16,14 @@ from ui.components import render_section_title
 
 def render_report_settings_panel(actor) -> None:
     render_section_title(
-        "Report settings — food final report",
+        "8. Report settings",
         "Default signatory names and disclaimer text for food chemical test reports.",
+        anchor="admin-report-settings",
     )
     settings = load_report_settings()
 
     with st.form("report_settings_form"):
-        st.markdown("**Signatories** (Reviewer picks from this list)")
+        render_section_title("Signatories", "The Reviewer picks a name from this list.")
         names_text = st.text_area(
             "Names (one per line: `Name | Role`)",
             value="\n".join(

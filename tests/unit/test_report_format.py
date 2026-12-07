@@ -280,7 +280,7 @@ class TestValidateReportFormat:
 
                 test_keys_without_logo=["total_ash"],
 
-                display_label="Jaggery — FSSAI — tests to be conducted",
+                display_label="Jaggery — test package",
 
             )
 
@@ -328,7 +328,7 @@ class TestValidateReportFormat:
 
                 test_keys_without_logo=["total_ash"],
 
-                display_label="Jaggery — FSSAI — tests to be conducted",
+                display_label="Jaggery — test package",
 
             )
 

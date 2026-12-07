@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from services.protocols.test_catalog import normalize_category
+from services.protocols.test_catalog import category_label, normalize_category
 from services.sample_categories import (
     BUILTIN_SAMPLE_CATEGORIES,
+    CATEGORY_CATTLE_FEED_FERTILIZER,
+    CATEGORY_FOOD,
+    CATEGORY_WATER,
     SampleCategory,
     all_sample_categories,
     category_select_options,
@@ -39,3 +42,15 @@ def test_normalize_pharma_when_listed(monkeypatch):
     options = category_select_options()
     labels = [lbl for _, lbl in options]
     assert "Pharma" in labels
+
+
+def test_typed_other_name_is_not_rewritten_to_food():
+    assert normalize_sample_category("Soil") == "Soil"
+    assert normalize_category("Soil") == "Soil"
+    assert category_label("Soil") == "Soil"
+    assert normalize_sample_category("Water") == CATEGORY_WATER
+    assert normalize_sample_category("Cattle Feed / Fertilizer") == (
+        CATEGORY_CATTLE_FEED_FERTILIZER
+    )
+    assert normalize_sample_category("") == CATEGORY_FOOD
+    assert category_label("water") == "Water"

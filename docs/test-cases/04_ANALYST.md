@@ -14,8 +14,7 @@ Reception assigns tests → Analyst finds sample → saves header → reviews **
 |-------------|---------------------------|-------------------|
 | **Water** | All 11 water tests auto-included | `reference/Water protocol 2025.docx` |
 | **Micro** | All 6 micro tests auto-included | `reference/Micro Protocol.docx` (analyst worksheet); Reviewer generates final Micro Test Report |
-| **Food (Basic Nutrition)** | Multiselect `bn_*` tests at Reception | `reference/Basic Nutrition Protocol 2026.docx` when any `bn_*` key selected |
-| **Food (Jaggery)** | Multiselect Jaggery tests at Reception | `reference/Jaggery Protocol LLP.docx` |
+| **Food** | Unified food catalog at Reception; **Parameters** (FSSAI / Basic Nutrition / etc.) is CTR and report labeling only | `reference/Basic Nutrition Protocol 2026.docx` (sample name e.g. Jaggery does not change template) |
 
 **Page-1 Method column:** Fixed per test in the Word template (e.g. `IS 3025 : Part 11`). Generation fills **Result** only, not Method. Method and limits for built-in tests are stored in `catalog_test_specs` (Admin-editable) and shown in the Analyst UI.
 
@@ -295,23 +294,23 @@ Reception assigns tests → Analyst finds sample → saves header → reviews **
 |-------|-------|
 | **Priority** | P0 |
 | **Type** | Positive |
-| **Preconditions** | Food sample with any `bn_*` test assigned at Reception |
+| **Preconditions** | Food sample (any product name); optional CTR **Parameters** = Basic Nutrition for printed CTR only |
 | **Steps** | Save result; generate protocol. |
 | **Expected** | Output based on `reference/Basic Nutrition Protocol 2026.docx`. |
 | **Automated** | `test_protocol_flow.py::TestTemplateRouting::test_nutrition_food_uses_basic_nutrition_template` |
 
 ---
 
-## TC-ANL-023 — Jaggery food uses Jaggery Protocol LLP.docx
+## TC-ANL-023 — Food protocol template (unified)
 
 | Field | Value |
 |-------|-------|
 | **Priority** | P1 |
 | **Type** | Positive |
-| **Preconditions** | Food sample with Jaggery-only tests (no `bn_*` keys) |
+| **Preconditions** | Food sample (e.g. product name Jaggery); CTR **Parameters** = FSSAI or Basic Nutrition |
 | **Steps** | Save result; generate protocol. |
-| **Expected** | Output based on `reference/Jaggery Protocol LLP.docx`. |
-| **Automated** | `test_protocol_flow.py::TestTemplateRouting::test_jaggery_food_uses_jaggery_template` |
+| **Expected** | Same food protocol template regardless of Parameters label (`Basic Nutrition Protocol 2026.docx`). |
+| **Automated** | `test_protocol_flow.py::TestTemplateRouting::test_food_uses_unified_protocol_template` |
 
 ---
 
@@ -334,7 +333,7 @@ Reception assigns tests → Analyst finds sample → saves header → reviews **
 | **Priority** | P1 |
 | **Type** | Positive |
 | **Steps** | Generate protocol PDF/DOCX; inspect signature area and footer. |
-| **Expected** | Footer shows Prepared by / Reviewed & Issued by / Approved by rows (director name/signature blank for pen sign-off). After the last worksheet, **two blank lines**, then a three-line signature block (Analysed By / Checked By, analyst name / Technical Manager, analysis date / Dated Signature) aligned like the printed protocol — no section numbers (8., 10., etc.) and **no dot leaders before Technical Manager**. Letterhead from `reference/protocol.docx` shows logo, total page count (NUMPAGES), and no protocol number in the header row. Document must not end with a blank trailing page after the signature block. No Generated-by stamp in protocol body. No in-app digital signature. |
+| **Expected** | Footer shows Prepared by / Reviewed & Issued by / Approved by rows; **food/jaggery protocols** keep **Dr. Surendra Nashikkar** name and signature image in Approved by (same as water). After the last observation section (including protein/carbohydrate/energy paragraph blocks), **two blank lines**, then a three-line signature block (Analysed By / Checked By, analyst name / Technical Manager, analysis date / Dated Signature) aligned like the printed protocol — no section numbers (8., 10., etc.) and **no dot leaders before Technical Manager**. Page-1 result table lists every conducted test. Letterhead from `reference/protocol.docx` shows logo, total page count (NUMPAGES), and no protocol number in the header row. Document must not end with a blank trailing page after the signature block. No Generated-by stamp in protocol body. No in-app digital signature. |
 | **Automated** | `test_protocol_flow.py::TestOfflineSignature` |
 
 ---
@@ -399,4 +398,4 @@ Reception assigns tests → Analyst finds sample → saves header → reviews **
 | Formula → protocol reflection | `tests/test_analyst_workflow.py::test_formula_evaluation_and_report_reflection` |
 | Multi-sample result isolation | `tests/test_analyst_workflow.py::test_multi_sample_partial_execution` |
 | Water micro final page + procedure edit | `tests/test_analyst_workflow.py::test_water_protocol_parameters_and_micro_final_page` |
-| Protocol preview artifacts (water / micro / food) | `tests/test_analyst_workflow.py::test_protocol_preview_generates_water_micro_food` → `tests/output_preview/protocol/` |
+| Full protocol + CTR + final (food / water / micro) | `tests/integration/test_app_document_bundle.py` (`app_preview`) → `tests/output_preview/app_flow/` |

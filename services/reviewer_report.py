@@ -17,6 +17,7 @@ import pandas as pd
 from services.protocol_store import ProtocolHeader, TestResultRow
 from services.report_settings import ReportSettings, signatory_role
 from services.samples import SampleRecord
+from services.micro_report_catalog import micro_report_key_for_name
 from services.test_report_micro_docx import MicroReportFillOptions
 from services.test_report_pdf import (
     FinalReportOutput,
@@ -25,6 +26,122 @@ from services.test_report_pdf import (
 )
 from services.test_report_water_docx import WaterReportFillOptions
 from services.water_report_catalog import WaterReportLimits
+
+
+FINAL_REPORT_OFF_BY_DEFAULT = frozenset({"moisture"})
+
+
+def default_include_on_final_report(test_key: str) -> bool:
+    """Moisture stays on the protocol and starts off the customer report."""
+    return (test_key or "").strip() not in FINAL_REPORT_OFF_BY_DEFAULT
+
+
+def catalog_key_for_spec_label(label: str) -> str:
+    """Map a reviewer table label to a catalog key. Keys pass through."""
+    text = (label or "").strip()
+    if not text:
+        return ""
+    from services.protocols.test_catalog import all_test_keys, get_test
+
+    try:
+        get_test(text)
+        return text
+    except KeyError:
+        pass
+    from services.micro_report_catalog import micro_report_key_for_name
+
+    micro_key = micro_report_key_for_name(text)
+    if micro_key:
+        return micro_key
+    for key in all_test_keys():
+        try:
+            if get_test(key).name == text:
+                return key
+        except KeyError:
+            continue
+    return text
+
+
+def _include_is_checked(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes"}
+    return bool(value)
+
+
+LOCKED_RESULT_COLUMNS = ("Sr", "Test", "Key", "Result")
+
+
+def disabled_result_columns(df: pd.DataFrame | None) -> list[str]:
+    """Identity and result columns the reviewer must not type into."""
+    if df is None or df.empty:
+        return []
+    return [name for name in LOCKED_RESULT_COLUMNS if name in df.columns]
+
+
+def restore_protocol_results(
+    df: pd.DataFrame | None,
+    by_key: dict[str, str],
+) -> pd.DataFrame:
+    """Replace Result with the analyst protocol value. Other columns stay as edited."""
+    if df is None:
+        return pd.DataFrame()
+    if df.empty or "Result" not in df.columns or not by_key:
+        return df
+    values: list[str] = []
+    changed = False
+    for _, row in df.iterrows():
+        key = str(row.get("Key") or "").strip()
+        test = str(row.get("Test") or "").strip()
+        current = "" if row.get("Result") is None else str(row.get("Result"))
+        if key and key in by_key:
+            fresh = by_key[key]
+        elif test and test in by_key:
+            fresh = by_key[test]
+        else:
+            fresh = current
+        fresh = "" if fresh is None else str(fresh)
+        if fresh != current:
+            changed = True
+        values.append(fresh)
+    if not changed:
+        return df
+    out = df.copy()
+    out["Result"] = values
+    return out
+
+
+def ensure_report_include_columns(df: pd.DataFrame | None) -> pd.DataFrame:
+    """Add Key and Include once. An existing Include choice is left as stored."""
+    if df is None:
+        return pd.DataFrame()
+    if df.empty or ("Key" in df.columns and "Include" in df.columns):
+        return df
+    out = df.copy()
+    if "Key" not in out.columns:
+        labels = out["Test"] if "Test" in out.columns else [""] * len(out)
+        out["Key"] = [catalog_key_for_spec_label(str(value)) for value in labels]
+    if "Include" not in out.columns:
+        out.insert(
+            0,
+            "Include",
+            [default_include_on_final_report(str(key)) for key in out["Key"]],
+        )
+    return out
+
+
+def included_test_keys_from_specs(df: pd.DataFrame | None) -> set[str] | None:
+    """Checked catalog keys. None when the table has no Include column."""
+    if df is None or df.empty or "Include" not in df.columns:
+        return None
+    key_col = "Key" if "Key" in df.columns else "Test"
+    keys: set[str] = set()
+    for _, row in df.iterrows():
+        if not _include_is_checked(row.get("Include")):
+            continue
+        key = str(row.get(key_col) or "").strip()
+        if key:
+            keys.add(key)
+    return keys
 
 
 @dataclass
@@ -50,6 +167,7 @@ class ReviewerGenerationParams:
     customer_sample_id: str | None
     batch_no: str | None
     lab_code: str | None
+    included_test_keys: set[str] | None = None
 
 
 def _parse_report_date(value: Any) -> date | None:
@@ -67,11 +185,18 @@ def _parse_specs_df(
     *,
     is_water: bool,
     is_micro: bool,
-) -> tuple[dict[str, WaterReportLimits], dict[str, str]]:
+) -> tuple[
+    dict[str, WaterReportLimits],
+    dict[str, str],
+    dict[str, str],
+    dict[str, str],
+]:
     limit_overrides: dict[str, WaterReportLimits] = {}
     specification_by_test_name: dict[str, str] = {}
+    micro_limits: dict[str, str] = {}
+    micro_methods: dict[str, str] = {}
     if specs_df is None or specs_df.empty:
-        return limit_overrides, specification_by_test_name
+        return limit_overrides, specification_by_test_name, micro_limits, micro_methods
 
     if is_water:
         for _, row in specs_df.iterrows():
@@ -80,12 +205,23 @@ def _parse_specs_df(
                 desirable=str(row.get("Desirable Limit", "") or ""),
                 permissible=str(row.get("Permissible limit", "") or ""),
             )
-    elif not is_micro:
+    elif is_micro:
+        for _, row in specs_df.iterrows():
+            test_key = micro_report_key_for_name(str(row.get("Test", "")))
+            if not test_key:
+                continue
+            limits = str(row.get("Limits", "") or "").strip()
+            method = str(row.get("Method", "") or "").strip()
+            if limits:
+                micro_limits[test_key] = limits
+            if method:
+                micro_methods[test_key] = method
+    else:
         for _, row in specs_df.iterrows():
             specification_by_test_name[str(row["Test"])] = str(
                 row.get("Specification", "") or ""
             )
-    return limit_overrides, specification_by_test_name
+    return limit_overrides, specification_by_test_name, micro_limits, micro_methods
 
 
 def build_generation_params(
@@ -101,7 +237,12 @@ def build_generation_params(
     get_field: Callable[[str, str], Any],
 ) -> ReviewerGenerationParams:
     """Map Reviewer widget values to generate_final_report keyword arguments."""
-    limit_overrides, specification_by_test_name = _parse_specs_df(
+    (
+        limit_overrides,
+        specification_by_test_name,
+        micro_limits,
+        micro_methods,
+    ) = _parse_specs_df(
         specs_df,
         is_water=is_water,
         is_micro=is_micro,
@@ -146,6 +287,8 @@ def build_generation_params(
             checked_by=check_name,
             authorized_signatory_role=auth_role,
             checked_by_role=check_role,
+            limits_by_test_key=micro_limits,
+            method_by_test_key=micro_methods,
         )
 
     disclaimer_raw = str(get_field("disclaimer", sample_code) or "")
@@ -215,6 +358,7 @@ def build_generation_params(
         ),
         batch_no=food_header["batch_no"] if food_header else None,
         lab_code=food_header["lab_code"] if food_header else None,
+        included_test_keys=included_test_keys_from_specs(specs_df),
     )
 
 
@@ -225,6 +369,11 @@ def generate_reviewer_final_report(
     params: ReviewerGenerationParams,
 ) -> FinalReportOutput:
     """Generate the final report using assembled Reviewer parameters."""
+    from services.test_methods import final_report_block_reason
+
+    blocked = final_report_block_reason(sample.id)
+    if blocked:
+        raise ValueError(blocked)
     return generate_final_report(
         sample,
         header,
@@ -248,4 +397,5 @@ def generate_reviewer_final_report(
         customer_sample_id=params.customer_sample_id,
         batch_no=params.batch_no,
         lab_code=params.lab_code,
+        included_test_keys=params.included_test_keys,
     )

@@ -6,6 +6,7 @@ from services.document_templates import (
     CTR_FORM_BODY_PATH,
     CTR_LETTERHEAD_PATH,
     CTR_TEMPLATE_PATH,
+    FOOD_FINAL_REPORT_TEMPLATE_PATH,
     FOOD_REPORT_WITHOUT_LOGO_PATH,
     FOOD_REPORT_WITH_LOGO_PATH,
     final_report_template_path,
@@ -14,12 +15,17 @@ from services.document_templates import (
 
 def test_final_report_with_logo_uses_primary_template():
     path = final_report_template_path("food", with_logo=True)
-    assert path == FOOD_REPORT_WITH_LOGO_PATH
+    if FOOD_FINAL_REPORT_TEMPLATE_PATH.exists():
+        assert path == FOOD_FINAL_REPORT_TEMPLATE_PATH
+    else:
+        assert path == FOOD_REPORT_WITH_LOGO_PATH
 
 
 def test_final_report_without_logo_uses_no_logo_file_when_present():
     path = final_report_template_path("food", with_logo=False)
-    if FOOD_REPORT_WITHOUT_LOGO_PATH.exists():
+    if FOOD_FINAL_REPORT_TEMPLATE_PATH.exists():
+        assert path == FOOD_FINAL_REPORT_TEMPLATE_PATH
+    elif FOOD_REPORT_WITHOUT_LOGO_PATH.exists():
         assert path == FOOD_REPORT_WITHOUT_LOGO_PATH
     else:
         assert path == FOOD_REPORT_WITH_LOGO_PATH

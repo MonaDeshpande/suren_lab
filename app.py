@@ -53,6 +53,9 @@ def main() -> None:
     if ok:
         try:
             ensure_schema()
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"Database migration failed: {exc}")
+        try:
             ensure_default_admin()
         except Exception:  # noqa: BLE001
             pass

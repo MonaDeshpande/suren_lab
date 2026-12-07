@@ -111,6 +111,31 @@ class TestDocxSampleTable:
         assert t0.rows[4].cells[1].text.strip() == "3"
         assert "3" not in t0.rows[4].cells[0].text
 
+    def test_service_and_delivery_options_stay_on_one_line(self):
+        data = _ctr_request()
+        data.service_type = "Urgent"
+        data.delivery_mode = "Collect, Courier, Email/Whatsapp"
+        doc = Document(BytesIO(fill_docx_bytes(data)))
+        t0 = doc.tables[0]
+        service = t0.rows[9].cells[1]
+        delivery = t0.rows[10].cells[1]
+        service_text = service.text.replace("\u00a0", " ")
+        delivery_text = delivery.text.replace("\u00a0", " ")
+        assert "\t" not in service.text
+        assert "\t" not in delivery.text
+        assert "\n" not in service_text.strip()
+        assert "\n" not in delivery_text.strip()
+        assert service_text.strip() == "Urgent  [✓]    Regular  [ ]"
+        assert (
+            delivery_text.strip()
+            == "Collect [✓]  Courier [✓]  Email/Whatsapp [✓]"
+        )
+        for cell in (service, delivery):
+            for paragraph in cell.paragraphs:
+                p_pr = paragraph._p.pPr
+                if p_pr is not None:
+                    assert p_pr.find(qn("w:tabs")) is None
+
     def test_signature_block_shows_receiver_and_reception_name(self):
         doc = Document(
             BytesIO(
@@ -121,14 +146,12 @@ class TestDocxSampleTable:
                 )
             )
         )
-        body = "\n".join(p.text for p in doc.paragraphs)
-        assert "Receiver's Sign" not in body
         sign_tables = [
             t
             for t in doc.tables
             if len(t.rows) == 3
             and len(t.columns) == 2
-            and t.rows[2].cells[0].text.strip() == "Receiver"
+            and t.rows[2].cells[0].text.strip() == "Receiver's Sign and Date"
         ]
         assert len(sign_tables) == 1
         assert sign_tables[0].rows[0].cells[0].text.strip() == "Priya Reception"
@@ -137,15 +160,23 @@ class TestDocxSampleTable:
         )
         assert sign_tables[0].rows[1].cells[0].text.strip() == "22/09/2026"
 
-    def test_page_break_before_second_sample_only(self):
+    def test_page_break_before_every_checklist(self):
         doc = Document(BytesIO(fill_docx_bytes(_ctr_request())))
-        page_breaks = 0
+        titles = []
         for para in doc.paragraphs:
             for run in para.runs:
                 for el in run._element:
                     if el.tag == qn("w:br") and el.get(qn("w:type")) == "page":
-                        page_breaks += 1
-        assert page_breaks == 1
+                        assert (para.text or "").strip(), (
+                            "page break must not sit in an empty paragraph"
+                        )
+            if (para.text or "").strip() == CHECKLIST_TITLE:
+                titles.append(para)
+                p_pr = para._p.pPr
+                assert p_pr is not None
+                assert p_pr.find(qn("w:pageBreakBefore")) is not None
+                assert p_pr.find(qn("w:keepNext")) is not None
+        assert len(titles) == 2
 
     def test_tests_to_be_performed_heading_is_bold(self):
         doc = Document(BytesIO(fill_docx_bytes(_ctr_request())))
@@ -170,7 +201,7 @@ class TestDocxSampleTable:
             if (
                 len(table.rows) == 3
                 and len(table.columns) == 2
-                and table.rows[2].cells[0].text.strip() == "Receiver"
+                and table.rows[2].cells[0].text.strip() == "Receiver's Sign and Date"
             ):
                 sign_idx = i
             if (

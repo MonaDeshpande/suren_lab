@@ -75,9 +75,14 @@ def apply_dry_basis(wet: float, moisture: float) -> float:
     return round(wet * 100.0 / (100.0 - moisture), 2)
 
 
+def grouping_as_parentheses(expression: str) -> str:
+    """Treat square brackets as grouping, the same as parentheses."""
+    return (expression or "").replace("[", "(").replace("]", ")")
+
+
 def evaluate_expression(expression: str, names: dict[str, float]) -> float:
     """Evaluate a math expression with variable names bound to numbers."""
-    expr = (expression or "").strip()
+    expr = grouping_as_parentheses((expression or "").strip())
     if not expr:
         raise ValueError("Formula expression is required.")
     try:
@@ -91,6 +96,35 @@ def evaluate_expression(expression: str, names: dict[str, float]) -> float:
     return float(result)
 
 
+def _fill_prior_names(
+    names: dict[str, float],
+    ctx: dict[str, float],
+    prior_sources: dict[str, str],
+    *,
+    required: bool,
+    prior_labels: Optional[dict[str, str]] = None,
+) -> None:
+    """Fill empty prior-result variables from saved test results."""
+    labels = prior_labels or {}
+    for field_key, source in prior_sources.items():
+        source_key = (source or "").strip()
+        if not source_key:
+            continue
+        if field_key in names or str(field_key).lower() in names:
+            continue
+        raw = ctx.get(source_key)
+        if raw is None:
+            if required:
+                label = labels.get(field_key) or field_key
+                raise ValueError(
+                    f"{label} is required. Save that test first, or enter the value."
+                )
+            continue
+        number = float(raw)
+        names[field_key] = number
+        names[str(field_key).lower()] = number
+
+
 def calculate_custom(
     expression: str,
     inputs: dict[str, Any],
@@ -99,9 +133,22 @@ def calculate_custom(
     *,
     use_dry_basis: bool = False,
     moisture_input_key: Optional[str] = None,
+    prior_sources: Optional[dict[str, str]] = None,
+    prior_labels: Optional[dict[str, str]] = None,
 ) -> tuple[str, float]:
-    """Run custom formula; optional dry-basis post-step."""
+    """Run custom formula; optional dry-basis post-step.
+
+    Typed inputs win. Empty prior fields are taken from ctx[source_test_key].
+    """
     names = build_numeric_names(inputs, field_keys)
+    _fill_prior_names(
+        names,
+        ctx,
+        prior_sources or {},
+        required=True,
+        prior_labels=prior_labels,
+    )
+    apply_label_aliases(names, prior_labels or {})
     wet = evaluate_expression(expression, names)
     wet = round(wet, 2)
     if use_dry_basis:
@@ -121,6 +168,49 @@ def _fmt_num(value: float, places: int = 2) -> str:
 
 
 _VAR_PATTERN = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
+_LABEL_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def is_label_identifier(label: str) -> bool:
+    """True when a field label can be used as a math variable name."""
+    return bool(_LABEL_NAME.fullmatch((label or "").strip()))
+
+
+def expression_uses_input(field_key: str, label: str, expression: str) -> bool:
+    """True when the expression mentions this field's key or one-word label."""
+    used = expression_variable_names(expression)
+    used_lower = {name.lower() for name in used}
+    if (field_key or "").strip().lower() in used_lower:
+        return True
+    text = (label or "").strip()
+    return bool(text) and is_label_identifier(text) and (
+        text in used or text.lower() in used_lower
+    )
+
+
+def apply_label_aliases(names: dict[str, float], field_labels: dict[str, str]) -> None:
+    """Copy each numeric value onto its one-word label, such as Protein or Fat."""
+    for field_key, label in field_labels.items():
+        alias = (label or "").strip()
+        if not is_label_identifier(alias):
+            continue
+        if field_key in names:
+            number = names[field_key]
+        elif str(field_key).lower() in names:
+            number = names[str(field_key).lower()]
+        else:
+            continue
+        current = names.get(alias)
+        if current is None:
+            names[alias] = number
+
+
+def expression_variable_names(expression: str) -> set[str]:
+    """Variable tokens referenced in a math expression."""
+    expr = (expression or "").strip()
+    if not expr:
+        return set()
+    return set(_VAR_PATTERN.findall(expr))
 
 
 def substitute_and_format(
@@ -128,16 +218,28 @@ def substitute_and_format(
     inputs: dict[str, Any],
     field_keys: list[str],
     result_value: str = "",
+    ctx: Optional[dict[str, float]] = None,
+    prior_sources: Optional[dict[str, str]] = None,
+    field_labels: Optional[dict[str, str]] = None,
 ) -> str:
     """Build a worked formula line by substituting numeric inputs."""
     expr = (expression or "").strip()
     if not expr:
         return ""
     names = build_numeric_names(inputs, field_keys)
+    _fill_prior_names(
+        names,
+        ctx or {},
+        prior_sources or {},
+        required=False,
+    )
+    apply_label_aliases(names, field_labels or {})
     key_map = _field_key_map(field_keys)
 
     def replacer(match: re.Match[str]) -> str:
         token = match.group(0)
+        if token in names:
+            return _fmt_num(names[token])
         canonical = key_map.get(token.lower())
         if canonical and canonical in names:
             return _fmt_num(names[canonical])

@@ -49,23 +49,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_formulas_test_key_active
     WHERE is_active = TRUE;
 
 -- ---------------------------------------------------------------------------
--- request_samples: partial unique on sample_code
+-- request_samples: sample_code may repeat (active rows included)
 -- ---------------------------------------------------------------------------
 ALTER TABLE request_samples DROP CONSTRAINT IF EXISTS request_samples_sample_code_key;
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_request_samples_code_active
-    ON request_samples (sample_code)
-    WHERE is_active = TRUE;
+DROP INDEX IF EXISTS idx_request_samples_code_active;
 
 -- ---------------------------------------------------------------------------
--- sample_test_packages: partial unique on product name + type + category
+-- sample_test_packages: one active row per product name (product memory)
 -- ---------------------------------------------------------------------------
 DROP INDEX IF EXISTS idx_sample_test_packages_unique;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sample_test_packages_unique_active
     ON sample_test_packages (
         lower(trim(sample_product_name)),
-        package_type,
         category
     )
     WHERE is_active = TRUE;

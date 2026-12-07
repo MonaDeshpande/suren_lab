@@ -43,6 +43,7 @@ _SEARCH_COLUMNS: dict[str, list[str]] = {
     "users": ["username", "full_name"],
     "custom_formulas": ["name", "test_key"],
     "request_samples": ["sample_code", "sample_name"],
+    "water_sample_parameters": ["parameter_label"],
     "sample_test_packages": ["sample_product_name"],
     "test_requests": ["lab_code"],
 }
@@ -52,6 +53,7 @@ _TABLE_GROUPS: dict[str, str] = {
     "customer_contacts": "Business",
     "test_requests": "Business",
     "request_samples": "Business",
+    "water_sample_parameters": "Business",
     "sample_protocols": "Business",
     "sample_test_results": "Business",
     "sample_test_packages": "Business",

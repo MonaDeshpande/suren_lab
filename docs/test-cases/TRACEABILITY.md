@@ -22,8 +22,8 @@ Maps product features to manual TC-IDs and automated tests.
 | Sample code SLS-YYMMDD-NNNN | TC-REC-013…014 | integration `test_sample_code` |
 | Shared catalog / expiry default | TC-REC-015…016 | — |
 | CTR PDF / DOCX | TC-REC-017…018 | `tests/test_report_preview.py` |
-| CTR PDF/DOCX dummy customer (DB save → generate → wipe) | TC-REC-017…018 | `tests/integration/test_dummy_document_generation.py::test_dummy_ctr_generates_pdf_and_docx` |
-| Protocol water / food / micro dummy (DB → generate → wipe) | TC-ANL-015, TC-ANL-020…025 | `tests/integration/test_dummy_document_generation.py` (water/food/micro tests) |
+| CTR PDF/DOCX + full cycle preview | TC-REC-017…018, TC-DOC-002 | `test_app_document_bundle.py` (`app_preview`) → `tests/output_preview/app_flow/` |
+| Protocol water / food / micro (realistic bundle) | TC-ANL-015, TC-ANL-020…025, TC-DOC-003 | `test_app_document_bundle.py`; water E.coli procedure: `test_analyst_workflow.py::test_water_protocol_parameters_and_micro_final_page` |
 | Multi-type CTR same customer (water + micro + food WL + food Both + cattle feed) | TC-REC-037 | `tests/test_db_integration.py`, `tests/test_report_preview.py` |
 | Category per sample (DB) | TC-REC-037 | `tests/test_db_integration.py::TestCategoryPerSample` |
 | Storage temperature °C (DB) | TC-REC-037 | `tests/test_db_integration.py::TestStorageTemperature` |
@@ -36,15 +36,15 @@ Maps product features to manual TC-IDs and automated tests.
 | Worksheet errors | TC-ANL-007…010 | `test_formulas.py` |
 | Catalog restrict / fallback | TC-ANL-011…012 | — |
 | Protocol document | TC-ANL-015 | — |
-| Water / Nutrition / Jaggery protocol flow | TC-ANL-020…025, TC-E2E-007…008 | `test_protocol_flow.py` |
+| Water / Food / Micro protocol flow | TC-ANL-020…025, TC-E2E-007…008 | `test_protocol_flow.py` |
 | Analyst protocol disclaimer + micro method edit | TC-ANL-028…029 | `tests/test_analyst_workflow.py` |
 | Analyst workflow + protocol preview (DB) | TC-ANL-004…005, TC-ANL-026, TC-ANL-028…029 | `tests/test_analyst_workflow.py` |
 | Water final report (IS 10500 layout) | TC-REV-015 | `test_water_report_docx.py` |
 | Micro category + final report | TC-REC-036, TC-ANL-026, TC-REV-016 | `test_micro_report.py` |
 | Status completed | TC-ANL-016 | integration |
-| Appearance / moisture / ash / … (Jaggery) | TC-FOR-001…024 | `test_formulas.py` |
+| Appearance / moisture / ash / … (food) | TC-FOR-001…024 | `test_formulas.py` |
 | Water calculations | TC-FOR-025…029 (+ existing water tests in pytest) | `test_formulas.py` |
-| Basic Nutrition calculations | TC-FOR-030…037 (+ existing bn_* tests in pytest) | `test_formulas.py` |
+| Basic Nutrition / nutrition-style food calculations | TC-FOR-030…037 | `test_formulas.py` |
 | Food final report editable header (ULR, date, customer, sample ID, batch, lab code) | TC-REV-018 | `test_food_report_docx.py`, `test_reviewer_report_defaults.py` |
 | Reviewer preconditions | TC-REV-002…003 | — |
 | Final report → reported | TC-REV-004, TC-E2E-001 | — |
@@ -53,6 +53,8 @@ Maps product features to manual TC-IDs and automated tests.
 | 50-day retention / purge | TC-RET-001…010 | integration retention |
 | Audit action matrix | TC-AUD-001…013 | — |
 | Full E2E smoke | TC-E2E-001…009 | `pytest` formulas + protocol flow + `test_users_admin_db.py` |
+| Document preview (CTR + protocol + final) | TC-DOC-001…004 | `test_app_document_bundle.py` (`@pytest.mark.app_preview`) → `tests/output_preview/app_flow/` |
+| Admin custom formulas (category + 6 trials) | TC-CF-001…007 | `test_custom_formulas_db.py`, `test_admin_formula_permissions_db.py`, `test_formula_validation.py`, `test_custom_formulas.py` |
 
 ## Document index
 
@@ -67,3 +69,5 @@ Maps product features to manual TC-IDs and automated tests.
 | Reviewer | [06_REVIEWER.md](06_REVIEWER.md) |
 | Retention / Audit | [07_RETENTION_AUDIT.md](07_RETENTION_AUDIT.md) |
 | E2E / Regression | [08_E2E_REGRESSION.md](08_E2E_REGRESSION.md) |
+| Document preview | [09_DOCUMENT_PREVIEW.md](09_DOCUMENT_PREVIEW.md) |
+| Custom formulas | [10_CUSTOM_FORMULAS.md](10_CUSTOM_FORMULAS.md) |

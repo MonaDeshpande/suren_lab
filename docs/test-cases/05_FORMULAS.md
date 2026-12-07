@@ -1,4 +1,4 @@
-# Formulas — Test Cases (Jaggery / Water / Basic Nutrition)
+# Formulas — Test Cases (Food / Water / Micro)
 
 **Module:** Lab calculation library (32 catalog tests)  
 **Related code:** `services/protocols/test_catalog.py`  
@@ -6,7 +6,7 @@
 
 Use Analyst UI **or** automated `tests/unit/test_formulas.py`.
 
-**Families:** 11 Jaggery (food) · 11 Water · 11 Basic Nutrition (`bn_*`, shares `appearance` with Jaggery)
+**Families:** 19 unified Food catalog keys · 11 Water · 6 Micro (food includes jaggery-style and nutrition-style tests under one list)
 
 ---
 
@@ -22,7 +22,7 @@ Unless testing override path, save moisture first with:
 
 **Moisture %** = `(10.5 − 10.2) × 100 / 5` = **6.0**
 
-For Basic Nutrition dry-basis tests, save **bn_moisture** first (same inputs → **6.0%**) or use ctx `bn_moisture=6.0`.
+For dry-basis food tests, save **moisture** first (same inputs → **6.0%**) or use ctx `moisture=6.0`.
 
 ---
 
@@ -365,7 +365,7 @@ For Basic Nutrition dry-basis tests, save **bn_moisture** first (same inputs →
 
 ## Basic Nutrition — TC-FOR-030…037
 
-## TC-FOR-030 — bn_total_ash (wet basis)
+## TC-FOR-030 — total_ash_wet (wet basis)
 
 | Field | Value |
 |-------|-------|
@@ -378,31 +378,31 @@ For Basic Nutrition dry-basis tests, save **bn_moisture** first (same inputs →
 
 ---
 
-## TC-FOR-031 — bn_ash_insoluble_hcl (dry basis)
+## TC-FOR-031 — acid_insoluble_ash (dry basis)
 
 | Field | Value |
 |-------|-------|
 | **Priority** | P0 |
 | **Type** | Positive |
-| **Formula** | Insol=`(W2−W1)×100/W`; Dry=`Insol×100/(100−bn_moisture)` |
-| **Inputs** | w1=20.0, w2=20.05, w=5.0; ctx bn_moisture=6.0 |
+| **Formula** | Insol=`(W2−W1)×100/W`; Dry=`Insol×100/(100−moisture)` |
+| **Inputs** | w1=20.0, w2=20.05, w=5.0; ctx moisture=6.0 |
 | **Calc** | Insol=1.0; Dry≈1.06 |
 | **Expected** | `1.06` |
 
 ---
 
-## TC-FOR-032 — bn_ash_insoluble missing moisture
+## TC-FOR-032 — acid_insoluble_ash missing moisture
 
 | Field | Value |
 |-------|-------|
 | **Priority** | P0 |
 | **Type** | Negative |
-| **Inputs** | Valid w1/w2/w; no bn_moisture saved |
-| **Expected** | bn_moisture result required for dry-basis |
+| **Inputs** | Valid w1/w2/w; no moisture saved |
+| **Expected** | Moisture result required for dry-basis |
 
 ---
 
-## TC-FOR-033 — bn_crude_fibre
+## TC-FOR-033 — crude_fibre
 
 | Field | Value |
 |-------|-------|
@@ -414,27 +414,27 @@ For Basic Nutrition dry-basis tests, save **bn_moisture** first (same inputs →
 
 ---
 
-## TC-FOR-034 — bn_added_sugar (dry basis)
+## TC-FOR-034 — added_sugar (dry basis)
 
 | Field | Value |
 |-------|-------|
 | **Priority** | P0 |
 | **Type** | Positive |
-| **Formula** | Wet=`Conc×250×10/(Wt×B.R.)`; Dry=`Wet×100/(100−bn_moisture)` |
-| **Inputs** | sugar_conc=0.5, sample_wt=5.0, br=50.0; ctx bn_moisture=6.0 |
+| **Formula** | Wet=`Conc×250×10/(Wt×B.R.)`; Dry=`Wet×100/(100−moisture)` |
+| **Inputs** | sugar_conc=0.5, sample_wt=5.0, br=50.0; ctx moisture=6.0 |
 | **Calc** | Wet=5.0; Dry≈5.32 |
 | **Expected** | `5.32` |
 
 ---
 
-## TC-FOR-035 — bn_total_sugar (dry basis)
+## TC-FOR-035 — total_sugar (dry basis)
 
 | Field | Value |
 |-------|-------|
 | **Priority** | P0 |
 | **Type** | Positive |
-| **Formula** | Wet=`Conc×250×100/(Wt×B.R.)`; Dry=`Wet×100/(100−bn_moisture)` |
-| **Inputs** | sugar_conc=0.5, sample_wt=5.0, br=25.0; ctx bn_moisture=6.0 |
+| **Formula** | Wet=`Conc×250×100/(Wt×B.R.)`; Dry=`Wet×100/(100−moisture)` |
+| **Inputs** | sugar_conc=0.5, sample_wt=5.0, br=25.0; ctx moisture=6.0 |
 | **Calc** | Wet=100; Dry≈106.38 |
 | **Expected** | `106.38` |
 
@@ -451,11 +451,11 @@ For Basic Nutrition dry-basis tests, save **bn_moisture** first (same inputs →
 
 ---
 
-## TC-FOR-037 — bn_total_ash W=0
+## TC-FOR-037 — total_ash_wet W=0
 
 | Field | Value |
 |-------|-------|
 | **Priority** | P0 |
 | **Type** | Boundary |
-| **Inputs** | w=0 for bn_total_ash |
+| **Inputs** | w=0 for total_ash_wet |
 | **Expected** | Sample weight W cannot be zero |

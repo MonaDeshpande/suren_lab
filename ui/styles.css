@@ -60,6 +60,7 @@
   border-left: 4px solid #2a8f9a;
   padding-left: 0.65rem;
   margin: 0.4rem 0 0.85rem 0;
+  scroll-margin-top: 3.5rem;
 }
 
 .sls-hint {

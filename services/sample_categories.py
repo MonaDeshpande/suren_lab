@@ -27,6 +27,15 @@ BUILTIN_SAMPLE_CATEGORIES: dict[str, str] = {
     CATEGORY_MICRO: "Micro",
 }
 
+OTHER_CATEGORY_LABEL = "Other"
+INTAKE_CATEGORY_LABELS: tuple[str, ...] = (
+    "Food",
+    "Water",
+    "Micro",
+    "Cattle Feed / Fertilizer",
+    OTHER_CATEGORY_LABEL,
+)
+
 
 @dataclass
 class SampleCategory:
@@ -97,16 +106,38 @@ def category_select_options(*, active_only: bool = True) -> list[tuple[str, str]
     ]
 
 
-def normalize_sample_category(category: Optional[str]) -> str:
-    key = _normalize_key(category or "")
+def _known_category_key(raw: str) -> Optional[str]:
+    """Builtin or admin key for a key or display label. None when it is custom."""
+    key = _normalize_key(raw)
     if not key:
-        return CATEGORY_FOOD
+        return None
     if key in BUILTIN_SAMPLE_CATEGORIES:
         return key
     cats = all_sample_categories(include_inactive=True)
     if key in cats:
         return key
-    return CATEGORY_FOOD
+    folded = raw.strip().lower()
+    for known_key, label in cats.items():
+        if (label or "").strip().lower() == folded:
+            return known_key
+    return None
+
+
+def is_known_sample_category(category: Optional[str]) -> bool:
+    """True for built-in and admin-defined categories, not a typed Other name."""
+    return _known_category_key((category or "").strip()) is not None
+
+
+def normalize_sample_category(category: Optional[str]) -> str:
+    raw = (category or "").strip()
+    if not raw or raw == OTHER_CATEGORY_LABEL:
+        if not raw:
+            return CATEGORY_FOOD
+        return raw
+    known = _known_category_key(raw)
+    if known is not None:
+        return known
+    return raw
 
 
 def is_food_category(category: Optional[str]) -> bool:

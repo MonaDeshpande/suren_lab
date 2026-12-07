@@ -6,6 +6,7 @@ Password hashing, login, session helpers, and default-admin bootstrap.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Optional
 
@@ -18,7 +19,6 @@ ROLES = ("admin", "reception", "analyst", "reviewer")
 MAX_ROLES_PER_USER = 2
 
 DEFAULT_ADMIN_USERNAME = "admin"
-DEFAULT_ADMIN_PASSWORD = "Admin@123"
 
 _SESSION_KEYS = (
     "user_id",
@@ -282,7 +282,9 @@ def change_password(
 
 def ensure_default_admin() -> bool:
     """
-    Create admin / Admin@123 if no admin user exists yet.
+    Create the default admin user if no admin user exists yet.
+
+    Uses ADMIN_PASSWORD from the environment (see .env.example).
 
     Returns
     -------
@@ -297,6 +299,12 @@ def ensure_default_admin() -> bool:
             )
             if cur.fetchone():
                 return False
+            admin_password = os.getenv("ADMIN_PASSWORD")
+            if not admin_password:
+                raise RuntimeError(
+                    "ADMIN_PASSWORD is not set. Copy .env.example to .env and set "
+                    "ADMIN_PASSWORD before creating the first admin user."
+                )
             cur.execute(
                 """
                 INSERT INTO users (
@@ -307,7 +315,7 @@ def ensure_default_admin() -> bool:
                 """,
                 (
                     DEFAULT_ADMIN_USERNAME,
-                    hash_password(DEFAULT_ADMIN_PASSWORD),
+                    hash_password(admin_password),
                     "Administrator",
                 ),
             )

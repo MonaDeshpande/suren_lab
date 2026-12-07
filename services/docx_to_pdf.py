@@ -233,7 +233,11 @@ def _convert_with_libreoffice(docx_path: Path, pdf_path: Path) -> str | None:
     return f"LibreOffice conversion failed: {detail}"
 
 
-def convert_docx_bytes_to_pdf(docx_bytes: bytes) -> tuple[bytes | None, str | None]:
+def convert_docx_bytes_to_pdf(
+    docx_bytes: bytes,
+    *,
+    rewrite_unicode_scripts: bool = True,
+) -> tuple[bytes | None, str | None]:
     """
     Convert .docx bytes to PDF.
 
@@ -245,7 +249,8 @@ def convert_docx_bytes_to_pdf(docx_bytes: bytes) -> tuple[bytes | None, str | No
     errors: list[str] = []
 
     try:
-        docx_bytes = rewrite_unicode_scripts_in_docx_bytes(docx_bytes)
+        if rewrite_unicode_scripts:
+            docx_bytes = rewrite_unicode_scripts_in_docx_bytes(docx_bytes)
         docx_path.write_bytes(docx_bytes)
 
         if sys.platform == "win32":

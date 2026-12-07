@@ -41,7 +41,7 @@ def main() -> None:
             cur.execute(sql)
     print("Base schema applied (db/schema.sql).")
 
-    applied = ensure_schema(force=True)
+    applied = ensure_schema(force=True, strict=True)
     if applied:
         for name in applied:
             print(f"Migration applied: {name}")

@@ -38,6 +38,7 @@ from services.protocol_store import (  # noqa: E402
 from services.protocols.test_catalog import (  # noqa: E402
     CATEGORY_MICRO,
     CATEGORY_WATER,
+    get_test,
     normalize_category,
 )
 from services.samples import (  # noqa: E402
@@ -48,6 +49,7 @@ from services.samples import (  # noqa: E402
     SEARCH_BY,
     default_report_with_logo,
     default_test_report_no,
+    report_keys_for_sample,
     get_by_code,
     list_open,
     logo_test_keys,
@@ -62,9 +64,15 @@ from services.report_settings import (  # noqa: E402
     load_report_settings,
     signatory_names,
 )
+from services.sample_condition_master import condition_saved_on_sample  # noqa: E402
 from services.reviewer_report import (  # noqa: E402
     build_generation_params,
+    default_include_on_final_report,
+    disabled_result_columns,
+    ensure_report_include_columns,
     generate_reviewer_final_report,
+    included_test_keys_from_specs,
+    restore_protocol_results,
 )
 from services.test_report_pdf import (  # noqa: E402
     build_test_report_data,
@@ -90,6 +98,7 @@ from services.ulr import (  # noqa: E402
 )
 from ui.auth import require_page_access  # noqa: E402
 from ui.reviewer_state import (  # noqa: E402
+    hydrate_reviewer_draft,
     get_specs_df,
     get_widget,
     is_initialized,
@@ -108,12 +117,70 @@ from ui.components import (  # noqa: E402
     render_section_title,
 )
 
+def _render_condition_of_sample(sample_code: str) -> None:
+    from ui.sample_condition_picker import render_sample_condition_picker
+
+    render_sample_condition_picker(
+        f"reviewer_cond_{sample_code}",
+        str(get_widget("condition", sample_code) or ""),
+        select_label="Condition of Sample",
+        custom_label="Condition text",
+    )
+
+
+def _sync_condition_of_sample(sample_code: str) -> None:
+    """Copy the dropdown into the condition field the report already reads."""
+    from ui.sample_condition_picker import condition_text_from_prefix
+
+    text = condition_text_from_prefix(
+        f"reviewer_cond_{sample_code}",
+        fallback=str(get_widget("condition", sample_code) or ""),
+    )
+    st.session_state[widget_key("condition", sample_code)] = text
+
+
+def _specs_with_protocol_results(
+    code: str,
+    specs_df: pd.DataFrame,
+    by_key: dict[str, str],
+) -> pd.DataFrame:
+    """Show protocol results. A saved draft cannot keep a typed result."""
+    locked = restore_protocol_results(specs_df, by_key)
+    if locked is not specs_df:
+        set_specs_df(code, locked)
+    return locked
+
+
+def _prepare_specs(code: str) -> pd.DataFrame:
+    """Show every protocol test, with Include stored once per draft."""
+    current = get_specs_df(code)
+    ensured = ensure_report_include_columns(current)
+    missing = (
+        current is None
+        or current.empty
+        or "Include" not in current.columns
+        or "Key" not in current.columns
+    )
+    if missing and not ensured.empty:
+        set_specs_df(code, ensured)
+    return ensured
+
+
 st.set_page_config(
     page_title=f"{ORGANIZATION_NAME} — Reviewer",
     page_icon="✅",
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+_INCLUDE_COLUMN = {
+    "Include": st.column_config.CheckboxColumn(
+        "Include on report",
+        help="Uncheck to leave this protocol test off the final report. Moisture starts unchecked.",
+        default=True,
+    ),
+    "Key": None,
+}
 
 _SEARCH_LABELS = {
     "lab_code": "Lab code",
@@ -357,7 +424,13 @@ def main() -> None:
         "Preview fields, then generate the customer PDF.",
     )
 
-    can_generate = header is not None and len(results) > 0
+    from services.test_methods import final_report_block_reason
+
+    customization_block = final_report_block_reason(selected.id)
+    can_generate = header is not None and len(results) > 0 and not customization_block
+    if customization_block:
+        st.error(customization_block)
+        return
     if not can_generate:
         st.error(
             "Cannot generate final report until protocol header and at least one "
@@ -367,7 +440,6 @@ def main() -> None:
 
     is_water = normalize_category(selected.category) == CATEGORY_WATER
     is_micro = normalize_category(selected.category) == CATEGORY_MICRO
-    cond_key = widget_key("condition", code)
     tests_key = widget_key("tests_processed", code)
     appearance_key = widget_key("appearance", code)
     testing_at_key = widget_key("testing_at", code)
@@ -389,8 +461,10 @@ def main() -> None:
     signatory_options = signatory_names(report_settings) or [""]
 
     if is_water:
-        if not is_initialized(code):
-            set_widget_default("condition", code, "")
+        if not is_initialized(code) and not hydrate_reviewer_draft(code):
+            set_widget_default(
+                "condition", code, condition_saved_on_sample(selected.id)
+            )
             set_widget_default("appearance", code, (header.appearance_text or "").strip())
             set_widget_default("testing_at", code, DEFAULT_TESTING_CONDUCTED_AT)
             set_widget_default(
@@ -410,7 +484,11 @@ def main() -> None:
             )
             set_widget_default("auth_signatory", code, default_authorized_signatory(report_settings))
             set_widget_default("checked_by", code, default_checked_by_analysts(selected))
-            set_specs_df(code, pd.DataFrame(build_water_report_limit_rows(selected, results)))
+            water_rows = build_water_report_limit_rows(selected, results)
+            for row in water_rows:
+                row["Key"] = row["Test"]
+                row["Include"] = default_include_on_final_report(str(row["Key"]))
+            set_specs_df(code, pd.DataFrame(water_rows))
             mark_initialized(code)
 
         p1, p2 = st.columns(2)
@@ -435,7 +513,7 @@ def main() -> None:
 
         w1, w2 = st.columns(2)
         with w1:
-            st.text_input("Condition of Sample", key=cond_key)
+            _render_condition_of_sample(code)
             st.text_input("Sample Appearance", key=appearance_key)
             st.text_input("Customer Sample ID", key=customer_sid_key)
             st.text_input("ULR No", key=ulr_key)
@@ -444,30 +522,46 @@ def main() -> None:
             st.text_input("Report No (Chemical page)", key=report_chem_key)
             st.text_input("Report No (Physical/Micro page)", key=report_micro_key)
 
-        specs_df = get_specs_df(code)
+        specs_df = _prepare_specs(code)
+        water_by_key = {
+            row["Test"]: row["Result"]
+            for row in build_water_report_limit_rows(selected, results)
+        }
+        specs_df = _specs_with_protocol_results(code, specs_df, water_by_key)
         if not specs_df.empty:
             st.markdown("**Test results and IS 10500 limits**")
+            st.caption(
+                "Results come from the analyst protocol and cannot be changed here. "
+                "Desirable Limit and Permissible limit stay editable. "
+                "Uncheck **Include on report** to omit a protocol test from the final report."
+            )
             edited_specs = st.data_editor(
                 specs_df,
                 column_config={
+                    **_INCLUDE_COLUMN,
                     "Test": st.column_config.TextColumn("Test key", disabled=True),
                     "Result": st.column_config.TextColumn("Result", disabled=True),
                     "Desirable Limit": st.column_config.TextColumn("Desirable Limit"),
                     "Permissible limit": st.column_config.TextColumn("Permissible limit"),
                     "Method": st.column_config.TextColumn("Method", disabled=True),
                 },
+                disabled=disabled_result_columns(specs_df),
                 use_container_width=True,
                 hide_index=True,
                 key=spec_editor_key(code, is_water=True),
             )
-            set_specs_df(code, edited_specs)
+            set_specs_df(
+                code, restore_protocol_results(edited_specs, water_by_key)
+            )
         st.caption(
             "Microbiological results are taken from the water micro protocol "
             "observations (Present / Absent)."
         )
     elif is_micro:
-        if not is_initialized(code):
-            set_widget_default("condition", code, "")
+        if not is_initialized(code) and not hydrate_reviewer_draft(code):
+            set_widget_default(
+                "condition", code, condition_saved_on_sample(selected.id)
+            )
             set_widget_default("appearance", code, (header.appearance_text or "").strip())
             set_widget_default(
                 "report_no",
@@ -490,8 +584,10 @@ def main() -> None:
                 pd.DataFrame(
                     [
                         {
+                            "Include": default_include_on_final_report(k),
                             "Sr": spec_for_key(k).sr_no,
                             "Test": spec_for_key(k).name,
+                            "Key": k,
                             "Result": (by_key[k].result_value if k in by_key else "") or "",
                             "Limits": spec_for_key(k).limits,
                             "Method": spec_for_key(k).method,
@@ -524,29 +620,51 @@ def main() -> None:
 
         m1, m2 = st.columns(2)
         with m1:
-            st.text_input("Condition of Sample", key=cond_key)
+            _render_condition_of_sample(code)
             st.text_input("Sample Appearance", key=appearance_key)
             st.text_input("Customer Sample ID", key=customer_sid_key)
         with m2:
             st.text_input("Report No", key=report_no_key)
 
-        specs_df = get_specs_df(code)
+        specs_df = _prepare_specs(code)
+        micro_by_key = {r.test_key: (r.result_value or "") for r in results}
+        specs_df = _specs_with_protocol_results(code, specs_df, micro_by_key)
         if not specs_df.empty:
-            st.markdown("**Microbiological Test — results (limits & methods are fixed)**")
-            st.dataframe(
+            st.markdown("**Microbiological Test — results from protocol**")
+            st.caption(
+                "Results come from the analyst protocol and cannot be changed here. "
+                "Limits and Method of Analysis stay editable. "
+                "Uncheck **Include on report** to omit a protocol test from the final report."
+            )
+            edited_specs = st.data_editor(
                 specs_df,
+                column_config={
+                    **_INCLUDE_COLUMN,
+                    "Sr": st.column_config.TextColumn("Sr", disabled=True),
+                    "Test": st.column_config.TextColumn("Name of Test", disabled=True),
+                    "Result": st.column_config.TextColumn("Result", disabled=True),
+                    "Limits": st.column_config.TextColumn("Limits"),
+                    "Method": st.column_config.TextColumn("Method of Analysis"),
+                },
+                disabled=disabled_result_columns(specs_df),
                 use_container_width=True,
                 hide_index=True,
+                key=spec_editor_key(code, is_water=False),
+            )
+            set_specs_df(
+                code, restore_protocol_results(edited_specs, micro_by_key)
             )
         st.caption(
-            "Name of Test, Limits, and Method of Analysis are fixed for all Micro samples. "
-            "Only Results come from the analyst."
+            "Test names and report layout come from the Word template. "
+            "Results are from the analyst protocol; Limits and Method of Analysis are editable here."
         )
     else:
         preview = build_test_report_data(selected, header, results)
         report_defaults = default_reviewer_report_fields(selected, header)
-        if not is_initialized(code):
-            set_widget_default("condition", code, "")
+        if not is_initialized(code) and not hydrate_reviewer_draft(code):
+            set_widget_default(
+                "condition", code, condition_saved_on_sample(selected.id)
+            )
             set_widget_default("tests_processed", code, preview.tests_processed)
             set_widget_default("ulr", code, report_defaults["ulr"])
             set_widget_default("report_date", code, report_defaults["report_date"])
@@ -554,11 +672,20 @@ def main() -> None:
             set_widget_default("customer_sid", code, report_defaults["customer_sid"])
             set_widget_default("batch_no", code, report_defaults["batch_no"])
             set_widget_default("lab_code", code, report_defaults["lab_code"])
-            set_widget_default("location", code, "--")
+            from services.samples import coalesce_report_field
+
+            set_widget_default(
+                "location",
+                code,
+                coalesce_report_field("--", selected.sampling_location),
+            )
             set_widget_default(
                 "sampling_method",
                 code,
-                "Laboratory sampling" if selected.sampling_by_lab else "--",
+                (selected.sampling_method or "").strip()
+                or (
+                    "Laboratory sampling" if selected.sampling_by_lab else "--"
+                ),
             )
             set_widget_default("auth_signatory", code, default_authorized_signatory(report_settings))
             set_widget_default("checked_by", code, default_checked_by_analysts(selected))
@@ -568,13 +695,23 @@ def main() -> None:
                 code,
                 "\n".join(report_settings.disclaimer_bullets),
             )
+            food_keys: dict[str, str] = {}
+            for key in report_keys_for_sample(selected):
+                try:
+                    food_keys[get_test(key).name] = key
+                except KeyError:
+                    food_keys[key] = key
             set_specs_df(
                 code,
                 pd.DataFrame(
                     [
                         {
+                            "Include": default_include_on_final_report(
+                                food_keys.get(row.test_name, "")
+                            ),
                             "Sr": row.sr_no,
                             "Test": row.test_name,
+                            "Key": food_keys.get(row.test_name, ""),
                             "Result": row.result or "",
                             "Specification": row.specification or "",
                             "Method": row.method or "",
@@ -615,11 +752,7 @@ def main() -> None:
                 ),
             )
 
-        st.text_input(
-            "Condition of Sample",
-            key=cond_key,
-            help="Printed on the final report. Enter before generating.",
-        )
+        _render_condition_of_sample(code)
         st.text_input(
             "Tests processed",
             key=tests_key,
@@ -634,7 +767,10 @@ def main() -> None:
             "Remark (optional override)",
             key=remark_key,
             height=100,
-            help="Leave as default or edit before generating.",
+            help=(
+                "Rules text printed under the results table. "
+                "Leave as default or edit before generating."
+            ),
         )
         st.text_area(
             "Disclaimer bullets (optional override, one per line)",
@@ -645,22 +781,37 @@ def main() -> None:
 
         if preview.rows:
             st.markdown("**Test results and specifications**")
-            specs_df = get_specs_df(code)
+            st.caption(
+                "Results come from the analyst protocol and cannot be changed here. "
+                "Specification and Remark (the rules text) stay editable and print "
+                "on the report. Uncheck **Include on report** to omit a protocol test. "
+                "Moisture starts unchecked and still stays on the analyst protocol."
+            )
+            specs_df = _prepare_specs(code)
+            food_by_key = {
+                row.test_name: row.result or "" for row in preview.rows
+            }
+            specs_df = _specs_with_protocol_results(code, specs_df, food_by_key)
             edited_specs = st.data_editor(
                 specs_df,
                 column_config={
+                    **_INCLUDE_COLUMN,
                     "Sr": st.column_config.NumberColumn("Sr", disabled=True),
                     "Test": st.column_config.TextColumn("Test", disabled=True),
                     "Result": st.column_config.TextColumn("Result", disabled=True),
                     "Specification": st.column_config.TextColumn("Specification"),
-                    "Method": st.column_config.TextColumn("Method", disabled=True),
+                    "Method": st.column_config.TextColumn("Method of Analysis"),
                 },
+                disabled=disabled_result_columns(specs_df),
                 use_container_width=True,
                 hide_index=True,
                 key=spec_editor_key(code, is_water=False),
             )
-            set_specs_df(code, edited_specs)
+            set_specs_df(
+                code, restore_protocol_results(edited_specs, food_by_key)
+            )
 
+    _sync_condition_of_sample(code)
     analyst_checked = default_checked_by_analysts(selected)
     s1, s2 = st.columns(2)
     with s1:
@@ -670,15 +821,25 @@ def main() -> None:
             key=auth_key,
         )
     with s2:
-        st.text_input(
-            "Checked by (assigned analyst)",
-            value=analyst_checked,
-            disabled=True,
-            help=(
-                "Filled from the analyst assigned at reception. "
-                "Each analyst signs on the printed report."
-            ),
+        checked_help = (
+            "Filled from the analyst assigned at reception. "
+            "Each analyst signs on the printed report."
         )
+        if "\n" in analyst_checked:
+            st.text_area(
+                "Checked by (assigned analyst)",
+                value=analyst_checked,
+                disabled=True,
+                height=68,
+                help=checked_help,
+            )
+        else:
+            st.text_input(
+                "Checked by (assigned analyst)",
+                value=analyst_checked,
+                disabled=True,
+                help=checked_help,
+            )
         set_widget("checked_by", code, analyst_checked)
 
     reviewer_note = st.text_input(
@@ -686,7 +847,51 @@ def main() -> None:
         key="reviewer_note",
     )
 
-    if st.button("Generate Final Report", type="primary", key="gen_final_report"):
+    REVIEWER_PREVIEW_FP = f"reviewer_preview_fp_{code}"
+
+    def _reviewer_fingerprint() -> str:
+        from ui.report_preview import fingerprint_payload
+
+        return fingerprint_payload(
+            {
+                "sample": code,
+                "specs": get_specs_df(code).to_dict() if get_specs_df(code) is not None else [],
+                "widgets": {
+                    k: get_widget(k, code)
+                    for k in (
+                        "condition",
+                        "tests_processed",
+                        "appearance",
+                        "ulr",
+                        "report_no",
+                    )
+                },
+            }
+        )
+
+    prev_col, gen_col = st.columns(2)
+    with prev_col:
+        preview_report = st.button(
+            "Preview final report",
+            use_container_width=True,
+            key="preview_final_report",
+        )
+    with gen_col:
+        generate_report = st.button(
+            "Generate Final Report",
+            type="primary",
+            key="gen_final_report",
+            use_container_width=True,
+        )
+
+    chosen_keys = included_test_keys_from_specs(get_specs_df(code))
+    if (preview_report or generate_report) and chosen_keys is not None and not chosen_keys:
+        st.error("Include at least one test on the final report.")
+        preview_report = False
+        generate_report = False
+
+    preview_drawn = False
+    if preview_report:
         try:
             gen_by = actor_display_name(actor)
             gen_at = format_stamp_datetime(now_lab())
@@ -707,58 +912,145 @@ def main() -> None:
                 results,
                 params,
             )
-            note = (reviewer_note or "").strip()
-            remarks = selected.analyst_remarks or ""
-            if note:
-                remarks = (remarks + "\n" if remarks else "") + f"[Reviewer] {note}"
-            update_status(selected.sample_code, "reported", remarks, actor=actor)
-            log_from_user(
-                actor,
-                "report.final",
-                "request_samples",
-                selected.sample_code,
+            from ui.report_preview import render_document_preview
+
+            render_document_preview(
+                pdf_bytes=output.pdf_bytes,
+                pdf_name=output.pdf_filename or suggest_test_report_filename(selected),
+                docx_bytes=output.docx_bytes,
+                docx_name=output.docx_filename,
+                session_fp_key=REVIEWER_PREVIEW_FP,
+                current_fingerprint=_reviewer_fingerprint(),
             )
-            st.session_state["reviewer_report_for"] = selected.sample_code
-            st.session_state["reviewer_report_is_water"] = output.is_water
-            st.session_state["reviewer_report_is_micro"] = output.is_micro
-            st.session_state["reviewer_docx_bytes"] = output.docx_bytes
-            st.session_state["reviewer_docx_name"] = output.docx_filename
-            st.session_state["reviewer_pdf_bytes"] = output.pdf_bytes
-            st.session_state["reviewer_pdf_name"] = output.pdf_filename or suggest_test_report_filename(selected)
-            st.success(
-                "Final report generated. Sample status set to **reported**. "
-                "Download below. (Checked by — sign with pen on the printed report.)"
-            )
+            preview_drawn = True
+            st.success("Preview ready. Generate when this matches what you expect.")
         except Exception as exc:  # noqa: BLE001
             st.error(str(exc))
+    if not preview_drawn:
+        from ui.report_preview import render_stored_document_preview
+
+        render_stored_document_preview(REVIEWER_PREVIEW_FP)
+
+    if generate_report:
+        from ui.report_preview import require_matching_preview
+
+        if not require_matching_preview(REVIEWER_PREVIEW_FP, _reviewer_fingerprint()):
+            pass
+        else:
+            try:
+                gen_by = actor_display_name(actor)
+                gen_at = format_stamp_datetime(now_lab())
+                params = build_generation_params(
+                    selected,
+                    is_water=is_water,
+                    is_micro=is_micro,
+                    specs_df=get_specs_df(code),
+                    sample_code=code,
+                    report_settings=report_settings,
+                    generated_by=gen_by,
+                    generated_at=gen_at,
+                    get_field=get_widget,
+                )
+                output = generate_reviewer_final_report(
+                    selected,
+                    header,
+                    results,
+                    params,
+                )
+                note = (reviewer_note or "").strip()
+                remarks = selected.analyst_remarks or ""
+                if note:
+                    remarks = (remarks + "\n" if remarks else "") + f"[Reviewer] {note}"
+                update_status(selected.sample_code, "reported", remarks, actor=actor)
+                log_from_user(
+                    actor,
+                    "report.final",
+                    "request_samples",
+                    selected.sample_code,
+                )
+                st.session_state["reviewer_report_for"] = selected.sample_code
+                st.session_state["reviewer_report_is_water"] = output.is_water
+                st.session_state["reviewer_report_is_micro"] = output.is_micro
+                st.session_state["reviewer_docx_bytes"] = output.docx_bytes
+                st.session_state["reviewer_docx_name"] = output.docx_filename
+                st.session_state["reviewer_pdf_bytes"] = output.pdf_bytes
+                st.session_state["reviewer_pdf_name"] = (
+                    output.pdf_filename or suggest_test_report_filename(selected)
+                )
+                from ui.reviewer_state import persist_reviewer_draft
+
+                persist_reviewer_draft(code)
+                st.success(
+                    "Final report generated. Sample status set to **reported**. "
+                    "Download below. (Checked by — sign with pen on the printed report.)"
+                )
+            except Exception as exc:  # noqa: BLE001
+                st.error(str(exc))
 
     if st.session_state.get("reviewer_report_for") == selected.sample_code:
-        if st.session_state.get("reviewer_docx_bytes"):
-            st.download_button(
-                f"Download Word report ({st.session_state.get('reviewer_docx_name', 'report.docx')})",
-                data=st.session_state["reviewer_docx_bytes"],
-                file_name=st.session_state.get("reviewer_docx_name", "TestReport.docx"),
-                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                use_container_width=True,
-                key="dl_final_report_docx",
-            )
-        pdf_bytes = st.session_state.get("reviewer_pdf_bytes")
-        if pdf_bytes:
-            st.download_button(
-                f"Download PDF report ({st.session_state.get('reviewer_pdf_name', 'report.pdf')})",
-                data=pdf_bytes,
-                file_name=st.session_state.get("reviewer_pdf_name", "TestReport.pdf"),
-                mime="application/pdf",
-                use_container_width=True,
-                key="dl_final_report_pdf",
-            )
-        elif st.session_state.get("reviewer_report_is_water") or st.session_state.get(
-            "reviewer_report_is_micro"
-        ):
-            st.info(
-                "Word report is ready. PDF conversion uses Microsoft Word on "
-                "Windows or LibreOffice headless on Linux/Docker."
-            )
+        word_col, pdf_col = st.columns(2)
+        with word_col:
+            if st.session_state.get("reviewer_docx_bytes"):
+                st.download_button(
+                    f"Download Word report ({st.session_state.get('reviewer_docx_name', 'report.docx')})",
+                    data=st.session_state["reviewer_docx_bytes"],
+                    file_name=st.session_state.get("reviewer_docx_name", "TestReport.docx"),
+                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    use_container_width=True,
+                    key="dl_final_report_docx",
+                )
+        with pdf_col:
+            pdf_bytes = st.session_state.get("reviewer_pdf_bytes")
+            if pdf_bytes:
+                st.download_button(
+                    f"Download PDF report ({st.session_state.get('reviewer_pdf_name', 'report.pdf')})",
+                    data=pdf_bytes,
+                    file_name=st.session_state.get("reviewer_pdf_name", "TestReport.pdf"),
+                    mime="application/pdf",
+                    use_container_width=True,
+                    key="dl_final_report_pdf",
+                )
+            elif st.session_state.get("reviewer_report_is_water") or st.session_state.get(
+                "reviewer_report_is_micro"
+            ):
+                st.info(
+                    "Word report is ready. PDF conversion uses Microsoft Word on "
+                    "Windows or LibreOffice headless on Linux/Docker."
+                )
+
+    from ui.report_reference_panel import render_reference_report_panel
+
+    customer_parts = [selected.customer_name or ""]
+    if (getattr(selected, "customer_address", "") or "").strip():
+        customer_parts.append(selected.customer_address.strip())
+    report_no = (
+        str(get_widget("report_no", code) or "")
+        or str(get_widget("report_chem", code) or "")
+    )
+    received = header.sample_received_on
+    render_reference_report_panel(
+        sample=selected,
+        header=header,
+        results=results,
+        actor=actor,
+        appearance=str(get_widget("appearance", code) or header.appearance_text or ""),
+        reviewer_note=reviewer_note or "",
+        field_values={
+            "Report No": report_no,
+            "ULR No": str(get_widget("ulr", code) or ""),
+            "Sample Name": selected.sample_name or "",
+            "Customer Name & Address": ", ".join(p for p in customer_parts if p),
+            "Lab Code": str(get_widget("lab_code", code) or selected.lab_code or ""),
+            "Condition of Sample": str(get_widget("condition", code) or ""),
+            "Batch No": str(get_widget("batch_no", code) or selected.batch_code or ""),
+            "Customer Sample ID": str(get_widget("customer_sid", code) or ""),
+            "Authorized Signatory": str(get_widget("auth_signatory", code) or ""),
+            "Checked By": analyst_checked,
+            "Date of Sample Receipt": (
+                received.strftime("%d/%m/%Y") if received else ""
+            ),
+        },
+    )
 
 
 main()

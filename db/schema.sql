@@ -167,7 +167,11 @@ CREATE TABLE IF NOT EXISTS custom_formulas (
                             )
                         ),
     formula_display     TEXT        NOT NULL,
-    expression          TEXT        NOT NULL,
+    expression          TEXT        NOT NULL DEFAULT '',
+    formula_kind        TEXT        NOT NULL DEFAULT 'expression'
+                        CHECK (formula_kind IN ('expression', 'single_value', 'status')),
+    version_label       TEXT        NOT NULL DEFAULT 'Default',
+    base_test_key       TEXT        NOT NULL,
     use_dry_basis       BOOLEAN     NOT NULL DEFAULT FALSE,
     moisture_input_key  TEXT,
     current_version_no  INTEGER     NOT NULL DEFAULT 1
@@ -179,9 +183,9 @@ CREATE TABLE IF NOT EXISTS custom_formulas (
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_formulas_test_key_active
-    ON custom_formulas (test_key)
-    WHERE is_active = TRUE;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_formulas_base_version_active
+    ON custom_formulas (base_test_key, lower(trim(version_label)))
+    WHERE is_active = TRUE AND is_validated = TRUE;
 
 CREATE INDEX IF NOT EXISTS idx_custom_formulas_scope
     ON custom_formulas (category, package_type, is_active);
@@ -201,6 +205,7 @@ CREATE TABLE IF NOT EXISTS custom_formula_inputs (
                     CHECK (field_type IN ('number', 'text', 'choice')),
     choices_json    TEXT        NOT NULL DEFAULT '[]',
     sort_order      INTEGER     NOT NULL DEFAULT 0,
+    source_test_key TEXT        NOT NULL DEFAULT '',
     UNIQUE (formula_id, field_key)
 );
 
@@ -208,8 +213,48 @@ CREATE INDEX IF NOT EXISTS idx_custom_formula_inputs_order
     ON custom_formula_inputs (formula_id, sort_order);
 
 -- ---------------------------------------------------------------------------
+-- users  (login credentials; roles via user_roles junction — up to 2 per user)
+-- ---------------------------------------------------------------------------
+-- Created before request_samples, which references users(id).
+-- Seeded default admin (username admin; password from ADMIN_PASSWORD in .env) via seed_admin.py.
+-- New staff: must_change_password = TRUE until they change it at the desk.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS users (
+    id                   SERIAL PRIMARY KEY,
+    username             TEXT        NOT NULL UNIQUE,
+    password_hash        TEXT        NOT NULL,
+    full_name            TEXT,
+    is_active            BOOLEAN     NOT NULL DEFAULT TRUE,
+    must_change_password BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_username
+    ON users (username);
+
+CREATE TABLE IF NOT EXISTS user_roles (
+    user_id     INTEGER     NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    role        TEXT        NOT NULL
+                CHECK (role IN ('admin', 'reception', 'analyst', 'reviewer')),
+    PRIMARY KEY (user_id, role)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_roles_role
+    ON user_roles (role);
+
+-- ---------------------------------------------------------------------------
+-- reception_intake_drafts  (unsaved New sample registration, one per user)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS reception_intake_drafts (
+    user_id     INTEGER     PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    draft_json  JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ---------------------------------------------------------------------------
 -- request_samples  (rows in the "Sample Description" table)
--- Each sample gets a unique sample_code for analyst handoff.
+-- Sample code is derived from the lab code. The same code may be used again.
 -- Rows are retained for 50 days (expires_at); cleanup script deletes expired.
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS request_samples (
@@ -264,15 +309,17 @@ CREATE TABLE IF NOT EXISTS request_samples (
     service_type                TEXT,
     delivery_mode               TEXT,
     test_method_spec            TEXT,
+    mfg_date                    DATE,
+    best_before                 DATE,
+    sampling_date               DATE,
+    sampling_location           TEXT,
+    sampling_method             TEXT,
+    sample_drawn_by             TEXT,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     expires_at          TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '50 days'),
     is_active           BOOLEAN     NOT NULL DEFAULT TRUE
 );
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_request_samples_code_active
-    ON request_samples (sample_code)
-    WHERE is_active = TRUE;
 
 CREATE INDEX IF NOT EXISTS idx_request_samples_request
     ON request_samples (request_id);
@@ -298,6 +345,23 @@ CREATE INDEX IF NOT EXISTS idx_request_samples_assigned_micro_analyst
 CREATE INDEX IF NOT EXISTS idx_request_samples_package
     ON request_samples (package_id);
 
+-- ---------------------------------------------------------------------------
+-- water_sample_parameters  (Potability, or the text typed for Other)
+-- One row per water sample. Food samples are not stored here.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS water_sample_parameters (
+    id               SERIAL PRIMARY KEY,
+    sample_id        INTEGER     NOT NULL UNIQUE
+                     REFERENCES request_samples(id) ON DELETE CASCADE,
+    parameter_label  TEXT        NOT NULL,
+    is_other         BOOLEAN     NOT NULL DEFAULT FALSE,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_water_sample_parameters_label
+    ON water_sample_parameters (parameter_label);
+
 -- JSON array of shared catalog test_keys, e.g. ["moisture","total_ash"]
 -- Category filters which catalog tests Reception can assign.
 -- Existing DBs: see scripts/migrate_protocol.sql and scripts/migrate_category.sql
@@ -318,6 +382,10 @@ CREATE TABLE IF NOT EXISTS sample_protocols (
     date_of_analysis_to   DATE,
     appearance_text     TEXT,
     protocol_disclaimer_text TEXT,
+    reference_filename  TEXT,
+    reference_docx      BYTEA,
+    report_reference_filename TEXT,
+    report_reference_docx BYTEA,
     is_active           BOOLEAN     NOT NULL DEFAULT TRUE,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -339,6 +407,36 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_appearance_master_normalized
     WHERE is_active = TRUE;
 
 -- ---------------------------------------------------------------------------
+-- sample_condition_master  (Sample condition dropdown)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS sample_condition_master (
+    id              SERIAL PRIMARY KEY,
+    condition_text  TEXT        NOT NULL,
+    normalized_key  TEXT        NOT NULL,
+    is_active       BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sample_condition_master_normalized
+    ON sample_condition_master (normalized_key)
+    WHERE is_active = TRUE;
+
+-- ---------------------------------------------------------------------------
+-- parameter_master  (Reception parameter dropdown; built-in labels stay in code)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS parameter_master (
+    id              SERIAL PRIMARY KEY,
+    parameter_text  TEXT        NOT NULL,
+    normalized_key  TEXT        NOT NULL,
+    is_active       BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_parameter_master_normalized
+    ON parameter_master (normalized_key)
+    WHERE is_active = TRUE;
+
+-- ---------------------------------------------------------------------------
 -- sample_test_results  (one row per shared-library test on a sample)
 -- test_key e.g. moisture — same worksheet/formula for every product name.
 -- ---------------------------------------------------------------------------
@@ -353,6 +451,8 @@ CREATE TABLE IF NOT EXISTS sample_test_results (
     inputs_json         TEXT,
     result_value        TEXT,
     result_numeric      DOUBLE PRECISION,
+    formula_id          INTEGER
+                        REFERENCES custom_formulas(id) ON DELETE SET NULL,
     calculated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     is_active           BOOLEAN     NOT NULL DEFAULT TRUE,
     UNIQUE (sample_id, test_key)
@@ -362,34 +462,119 @@ CREATE INDEX IF NOT EXISTS idx_sample_test_results_sample
     ON sample_test_results (sample_id);
 
 -- ---------------------------------------------------------------------------
--- users  (login credentials; roles via user_roles junction — up to 2 per user)
+-- test_methods  (methods reception has saved for a catalog test)
+-- Shown the next time that test is selected on any sample.
 -- ---------------------------------------------------------------------------
--- Seeded default admin (username admin / Admin@123) via scripts/seed_admin.py.
--- New staff: must_change_password = TRUE until they change it at the desk.
--- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS users (
-    id                   SERIAL PRIMARY KEY,
-    username             TEXT        NOT NULL UNIQUE,
-    password_hash        TEXT        NOT NULL,
-    full_name            TEXT,
-    is_active            BOOLEAN     NOT NULL DEFAULT TRUE,
-    must_change_password BOOLEAN     NOT NULL DEFAULT TRUE,
-    created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+CREATE TABLE IF NOT EXISTS test_methods (
+    id           SERIAL PRIMARY KEY,
+    test_key     TEXT        NOT NULL,
+    method_text  TEXT        NOT NULL,
+    is_active    BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_users_username
-    ON users (username);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_test_methods_active_text
+    ON test_methods (test_key, lower(trim(method_text)))
+    WHERE is_active = TRUE;
 
-CREATE TABLE IF NOT EXISTS user_roles (
-    user_id     INTEGER     NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    role        TEXT        NOT NULL
-                CHECK (role IN ('admin', 'reception', 'analyst', 'reviewer')),
-    PRIMARY KEY (user_id, role)
+CREATE INDEX IF NOT EXISTS idx_test_methods_key
+    ON test_methods (test_key, is_active);
+
+-- Method reception chose for this sample (blank allowed). Snapshot, not a live link.
+CREATE TABLE IF NOT EXISTS request_sample_test_methods (
+    sample_id    INTEGER NOT NULL
+                 REFERENCES request_samples(id) ON DELETE CASCADE,
+    test_key     TEXT    NOT NULL,
+    method_text  TEXT    NOT NULL DEFAULT '',
+    PRIMARY KEY (sample_id, test_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_user_roles_role
-    ON user_roles (role);
+-- Named tests reception registered that are not in the catalog yet.
+CREATE TABLE IF NOT EXISTS sample_pending_tests (
+    id               SERIAL PRIMARY KEY,
+    sample_id        INTEGER NOT NULL
+                     REFERENCES request_samples(id) ON DELETE CASCADE,
+    test_name        TEXT    NOT NULL,
+    method_text      TEXT    NOT NULL DEFAULT '',
+    status           TEXT    NOT NULL DEFAULT 'pending_customization'
+                     CHECK (status IN ('pending_customization', 'customized')),
+    linked_test_key  TEXT,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_sample_pending_tests_sample
+    ON sample_pending_tests (sample_id, status);
+
+-- In-app notice for admin (CTR save and when the analyst opens the sample).
+CREATE TABLE IF NOT EXISTS admin_notifications (
+    id               SERIAL PRIMARY KEY,
+    sample_id        INTEGER
+                     REFERENCES request_samples(id) ON DELETE CASCADE,
+    pending_test_id  INTEGER
+                     REFERENCES sample_pending_tests(id) ON DELETE CASCADE,
+    message          TEXT        NOT NULL,
+    source           TEXT        NOT NULL
+                     CHECK (source IN ('ctr', 'analyst')),
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    read_at          TIMESTAMPTZ
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_notifications_pending_source
+    ON admin_notifications (pending_test_id, source);
+
+CREATE INDEX IF NOT EXISTS idx_admin_notifications_unread
+    ON admin_notifications (read_at, created_at DESC);
+
+-- ---------------------------------------------------------------------------
+-- test_parameters  (parameter names reception has saved for a catalog test)
+-- One active name on a test is the default applied to a new sample.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS test_parameters (
+    id              SERIAL PRIMARY KEY,
+    test_key        TEXT        NOT NULL,
+    parameter_text  TEXT        NOT NULL,
+    is_default      BOOLEAN     NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_test_parameters_active_text
+    ON test_parameters (test_key, lower(trim(parameter_text)))
+    WHERE is_active = TRUE;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_test_parameters_one_default
+    ON test_parameters (test_key)
+    WHERE is_active = TRUE AND is_default = TRUE;
+
+CREATE INDEX IF NOT EXISTS idx_test_parameters_key
+    ON test_parameters (test_key, is_active);
+
+-- Parameter name reception chose for this sample. Snapshot, not a live link.
+CREATE TABLE IF NOT EXISTS request_sample_test_parameters (
+    sample_id       INTEGER NOT NULL
+                    REFERENCES request_samples(id) ON DELETE CASCADE,
+    test_key        TEXT    NOT NULL,
+    parameter_text  TEXT    NOT NULL DEFAULT '',
+    PRIMARY KEY (sample_id, test_key)
+);
+
+-- Notice for reception when the analyst changes a sample's parameter name.
+CREATE TABLE IF NOT EXISTS reception_notifications (
+    id           SERIAL PRIMARY KEY,
+    sample_id    INTEGER
+                 REFERENCES request_samples(id) ON DELETE CASCADE,
+    test_key     TEXT        NOT NULL,
+    message      TEXT        NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    read_at      TIMESTAMPTZ
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reception_notifications_unread_test
+    ON reception_notifications (sample_id, test_key)
+    WHERE read_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_reception_notifications_unread
+    ON reception_notifications (read_at, created_at DESC);
 
 -- ---------------------------------------------------------------------------
 -- audit_log  (who / when / what for every meaningful write)

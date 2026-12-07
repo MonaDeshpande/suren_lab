@@ -52,6 +52,26 @@ LABEL_TO_REPORT_FORMAT = {v: k for k, v in REPORT_FORMAT_LABELS.items()}
 # Analyst find modes for search_open (lab code / sample / client name)
 SEARCH_BY = ("lab_code", "sample", "client")
 
+
+def _parse_test_keys_json(raw: str) -> list[str]:
+    if not (raw or "").strip():
+        return []
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in data:
+        key = str(item).strip()
+        if key and key not in seen:
+            seen.add(key)
+            out.append(key)
+    return out
+
+
 _SAMPLE_SELECT = """
         SELECT
             s.id, s.request_id, s.sample_code, s.sr_no,
@@ -61,10 +81,13 @@ _SAMPLE_SELECT = """
             COALESCE(s.analyst_remarks, ''),
             s.created_at, s.expires_at,
             tr.request_date, COALESCE(tr.lab_code, ''),
-            COALESCE(c.customer_name, ''), COALESCE(c.contact_person, ''),
+            COALESCE(c.customer_name, tr.snapshot_customer_name, ''),
+            COALESCE(c.contact_person, tr.snapshot_contact_person, ''),
             COALESCE(s.tests_json, ''),
-            COALESCE(c.address, ''), COALESCE(c.email, ''),
-            COALESCE(c.gst_number, ''), COALESCE(c.contact_number, ''),
+            COALESCE(c.address, tr.snapshot_address, ''),
+            COALESCE(c.email, tr.snapshot_email, ''),
+            COALESCE(c.gst_number, tr.snapshot_gst_number, ''),
+            COALESCE(c.contact_number, tr.snapshot_contact_number, ''),
             tr.sampling_by_lab,
             COALESCE(s.category, 'food'),
             s.assigned_analyst_id,
@@ -75,10 +98,18 @@ _SAMPLE_SELECT = """
             COALESCE(s.protocol_no, ''),
             COALESCE(s.package_type, ''),
             s.assigned_micro_analyst_id,
-            COALESCE(um.full_name, um.username, '')
+            COALESCE(um.full_name, um.username, ''),
+            COALESCE(s.tests_inactive_json, '[]'),
+            s.mfg_date,
+            s.best_before,
+            s.sampling_date,
+            COALESCE(s.sampling_location, ''),
+            COALESCE(s.sampling_method, ''),
+            COALESCE(s.sample_drawn_by, ''),
+            COALESCE(s.verify_sample_condition, '')
           FROM request_samples s
           JOIN test_requests tr ON tr.id = s.request_id AND tr.is_active = TRUE
-          JOIN customers c ON c.id = tr.customer_id AND c.is_active = TRUE
+          LEFT JOIN customers c ON c.id = tr.customer_id AND c.is_active = TRUE
           LEFT JOIN users ua ON ua.id = s.assigned_analyst_id
           LEFT JOIN users um ON um.id = s.assigned_micro_analyst_id
 """
@@ -137,39 +168,71 @@ class SampleRecord:
     protocol_no: str = ""
     report_format: str = REPORT_FORMAT_WITH_LOGO
     tests_with_logo_json: str = ""
+    tests_inactive_json: str = "[]"
     tests_without_logo_json: str = ""
-    package_type: str = ""  # fssai | basic_nutrition | detailed_nutrition (Food packages)
+    package_type: str = ""  # legacy DB; CTR Parameters use `parameters` — does not affect tests/protocol
+    mfg_date: Optional[date] = None
+    best_before: Optional[date] = None
+    sampling_date: Optional[date] = None
+    sampling_location: str = ""
+    sampling_method: str = ""
+    sample_drawn_by: str = ""
+    verify_sample_condition: str = ""
+
+    def inactive_test_keys(self) -> list[str]:
+        return _parse_test_keys_json(self.tests_inactive_json)
 
     def selected_test_keys(self) -> list[str]:
-        """Parse catalog keys assigned by reception."""
-        if not (self.tests_json or "").strip():
-            return []
-        try:
-            data = json.loads(self.tests_json)
-            return [str(x) for x in data] if isinstance(data, list) else []
-        except json.JSONDecodeError:
-            return []
+        """Parse catalog keys assigned by reception (excludes soft-removed)."""
+        inactive = set(self.inactive_test_keys())
+        keys = _parse_test_keys_json(self.tests_json)
+        return [k for k in keys if k not in inactive]
 
     def tests_with_logo_keys(self) -> list[str]:
         """Catalog keys marked for with-logo section when format is both."""
-        if not (self.tests_with_logo_json or "").strip():
-            return []
-        try:
-            data = json.loads(self.tests_with_logo_json)
-            return [str(x) for x in data] if isinstance(data, list) else []
-        except json.JSONDecodeError:
-            return []
-
+        return _parse_test_keys_json(self.tests_with_logo_json)
 
     def tests_without_logo_keys(self) -> list[str]:
         """Catalog keys marked for without-logo section."""
-        if not (self.tests_without_logo_json or "").strip():
-            return []
-        try:
-            data = json.loads(self.tests_without_logo_json)
-            return [str(x) for x in data] if isinstance(data, list) else []
-        except json.JSONDecodeError:
-            return []
+        return _parse_test_keys_json(self.tests_without_logo_json)
+
+
+_REPORT_BLANKS = frozenset({"", "--", "—", "-"})
+
+
+def report_field_is_blank(value: str | None) -> bool:
+    """True when a report cell still has the empty placeholder."""
+    return (value or "").strip() in _REPORT_BLANKS
+
+
+def coalesce_report_field(
+    passed: str | None,
+    stored: str | None,
+    *,
+    blank: str = "--",
+) -> str:
+    """Use the reception value when the report field was left empty."""
+    text = (passed or "").strip()
+    if text not in _REPORT_BLANKS:
+        return text
+    stored_text = (stored or "").strip()
+    if stored_text and stored_text not in _REPORT_BLANKS:
+        return stored_text
+    return blank
+
+
+def dedupe_samples_by_code(samples: list[SampleRecord]) -> list[SampleRecord]:
+    """Keep one row per sample_code for analyst queue/search tables."""
+    seen: set[str] = set()
+    out: list[SampleRecord] = []
+    for sample in samples:
+        code = (sample.sample_code or "").strip()
+        if code and code in seen:
+            continue
+        if code:
+            seen.add(code)
+        out.append(sample)
+    return out
 
 
 def normalize_report_format(value: str) -> str:
@@ -279,6 +342,17 @@ def logo_test_keys(sample: SampleRecord) -> set[str]:
     if fmt == REPORT_FORMAT_WITH_LOGO:
         return set(report_keys_for_sample(sample))
     return set()
+
+
+def restrict_report_keys(
+    keys: set[str] | list[str],
+    included: set[str] | None,
+) -> set[str]:
+    """Keep report keys the reviewer chose. None leaves the original set."""
+    chosen = set(keys)
+    if included is None:
+        return chosen
+    return {key for key in chosen if key in included}
 
 
 def no_logo_test_keys(sample: SampleRecord) -> set[str]:
@@ -392,8 +466,10 @@ def allocate_sample_code(
     """
     Validate and return a sample code (derived from lab code or legacy input).
 
-    Raises ValueError when blank, invalid format, or already taken.
+    The same code may be stored on more than one sample. Raises ValueError
+    when blank or the format is invalid.
     """
+    _ = (cur, exclude_sample_id)
     normalized = normalize_sample_code(requested)
     if not normalized:
         raise ValueError("Sample code is required.")
@@ -402,8 +478,6 @@ def allocate_sample_code(
             f"Sample code '{normalized}' is invalid — use 3–32 letters, "
             "numbers, dashes, underscores, or slashes."
         )
-    if sample_code_exists(cur, normalized, exclude_sample_id=exclude_sample_id):
-        raise ValueError(f"Sample code '{normalized}' is already in use.")
     return normalized
 
 
@@ -429,6 +503,7 @@ def get_by_code(
             " OR s.assigned_micro_analyst_id = %s)\n"
         )
         params.extend([assigned_analyst_id, assigned_analyst_id])
+    sql += "         ORDER BY s.id DESC LIMIT 1\n"
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(sql, params)
@@ -544,8 +619,10 @@ def water_analyst_test_keys(
     """
     Catalog keys an analyst may perform on a water sample.
 
-    Chemical assignee gets WATER_TEST_KEYS; micro assignee gets WATER_MICRO_TEST_KEYS.
-    Admin/reception/reviewer (is_admin_like) or dual assignee sees all assigned keys.
+    A chemical-only assignee gets the chemical water tests. A micro-only assignee
+    gets Total Coliform and E. coli. That split holds even when the login also
+    has Reception or Admin. A dual assignee, or a staff login that is neither
+    assignee, sees every assigned water test.
     """
     from services.protocols.test_catalog import (
         WATER_MICRO_TEST_KEYS,
@@ -553,18 +630,33 @@ def water_analyst_test_keys(
     )
 
     keys = sample.selected_test_keys()
-    if is_admin_like or user_id is None:
+    is_chem = user_id is not None and sample.assigned_analyst_id == user_id
+    is_micro = user_id is not None and sample.assigned_micro_analyst_id == user_id
+    if is_chem and not is_micro:
+        return [k for k in keys if k in WATER_TEST_KEYS]
+    if is_micro and not is_chem:
+        return [k for k in keys if k in WATER_MICRO_TEST_KEYS]
+    if is_admin_like or user_id is None or (is_chem and is_micro):
         return keys
-    is_chem = sample.assigned_analyst_id == user_id
-    is_micro = sample.assigned_micro_analyst_id == user_id
-    if is_chem and is_micro:
-        return keys
-    allowed: set[str] = set()
-    if is_chem:
-        allowed.update(WATER_TEST_KEYS)
-    if is_micro:
-        allowed.update(WATER_MICRO_TEST_KEYS)
-    return [k for k in keys if k in allowed]
+    return []
+
+
+def results_for_analyst_role(results: list, role_keys: list[str] | None) -> list:
+    """Saved rows for the page-1 summary. None keeps every saved result."""
+    if role_keys is None:
+        return list(results)
+    allowed = set(role_keys)
+    return [row for row in results if getattr(row, "test_key", None) in allowed]
+
+
+def water_protocol_includes_micro(role_keys: list[str] | None) -> bool:
+    """False when this viewer is generating the chemical water protocol only."""
+    from services.protocols.test_catalog import WATER_MICRO_TEST_KEYS
+
+    if role_keys is None:
+        return True
+    micro = set(WATER_MICRO_TEST_KEYS)
+    return any(key in micro for key in role_keys)
 
 
 def worksheet_result_is_saved(row) -> bool:
@@ -584,7 +676,22 @@ def assigned_test_keys_for_sample(
     catalog_order = catalog_keys_for_category(cat)
     keys = sample.selected_test_keys()
     if not keys:
-        keys = catalog_order
+        # A sample that only has a named, not-yet-customized test must not
+        # fall back to the whole category catalog.
+        pending_only = False
+        sample_id = getattr(sample, "id", None)
+        if sample_id is not None:
+            try:
+                from services.test_methods import list_pending_tests
+
+                pending_only = any(
+                    row.get("status") == "pending_customization"
+                    for row in list_pending_tests(int(sample_id))
+                )
+            except Exception:  # noqa: BLE001
+                pending_only = False
+        if not pending_only:
+            keys = catalog_order
 
     assigned = [k for k in catalog_order if k in keys]
     extra = [k for k in keys if k not in catalog_order]
@@ -606,10 +713,36 @@ def analyst_test_checklist_rows(
 
     assigned = assigned_test_keys_for_sample(sample, role_keys=role_keys)
     prior = {r.test_key: r for r in results}
+    snapshots: dict[str, str] = {}
+    sample_id = getattr(sample, "id", None)
+    if sample_id is not None:
+        try:
+            from services.test_methods import methods_for_sample
+
+            snapshots = methods_for_sample(int(sample_id))
+        except Exception:  # noqa: BLE001
+            snapshots = {}
     rows: list[dict] = []
     for idx, key in enumerate(assigned, start=1):
-        test = get_test(key)
         saved_row = prior.get(key)
+        try:
+            test = get_test(key)
+        except KeyError:
+            fallback_name = (saved_row.test_name if saved_row else "") or key
+            rows.append(
+                {
+                    "Sr": idx,
+                    "Test": fallback_name,
+                    "Method": (
+                        snapshots.get(key)
+                        or (saved_row.method if saved_row else "")
+                        or "—"
+                    ),
+                    "Status": "Pending",
+                    "Result": "—",
+                }
+            )
+            continue
         saved = saved_row is not None and worksheet_result_is_saved(saved_row)
         result_display = "—"
         if saved and saved_row:
@@ -623,7 +756,7 @@ def analyst_test_checklist_rows(
             {
                 "Sr": idx,
                 "Test": test.name,
-                "Method": test.method or "—",
+                "Method": snapshots.get(key) or test.method or "—",
                 "Status": "Saved" if saved else "Pending",
                 "Result": result_display,
             }
@@ -709,6 +842,12 @@ def delete_expired_samples(actor=None) -> int:
             "request_samples",
             details=f"deleted={deleted}",
         )
+    try:
+        from services.reviewer_draft_store import delete_drafts_for_missing_samples
+
+        delete_drafts_for_missing_samples()
+    except Exception:  # noqa: BLE001
+        pass
     return deleted
 
 
@@ -747,4 +886,12 @@ def _row_to_record(row: tuple) -> SampleRecord:
         package_type=row[30] if len(row) > 30 else "",
         assigned_micro_analyst_id=row[31] if len(row) > 31 else None,
         assigned_micro_analyst_name=row[32] if len(row) > 32 else "",
+        tests_inactive_json=row[33] if len(row) > 33 else "[]",
+        mfg_date=row[34] if len(row) > 34 else None,
+        best_before=row[35] if len(row) > 35 else None,
+        sampling_date=row[36] if len(row) > 36 else None,
+        sampling_location=row[37] if len(row) > 37 else "",
+        sampling_method=row[38] if len(row) > 38 else "",
+        sample_drawn_by=row[39] if len(row) > 39 else "",
+        verify_sample_condition=row[40] if len(row) > 40 else "",
     )

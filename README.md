@@ -35,7 +35,24 @@ Optional runtime logo for PDF letterhead: replace [`assets/logo.png`](assets/log
 Word templates above, not from this file.
 
 Paths are listed in code via `services/document_templates.py` (`client_template_manifest()`).
-## Quick start
+
+## Client site (Windows)
+
+| When | Action |
+|------|--------|
+| **First install** on a PC | Double-click **`setup_client.bat`** (Docker, tables, default admin) |
+| **After a code update** | Double-click **`create_table.bat`** (applies `db/schema.sql` + all `scripts/migrate_*.sql`) |
+| **First login only** (if you skipped setup) | Double-click **`seed_admin.bat`** |
+| **Daily use** | Double-click **`run_app.bat`** → http://localhost:8510 |
+
+All registered migrations must live under **`scripts/`**. If any file listed in
+[`db/migrate.py`](db/migrate.py) is missing, `scripts/table_creation.py` fails with a
+clear error (so the database is not left half-updated).
+
+The app also runs idempotent migrations on startup/login (`ensure_schema()` with
+warnings only), so an older Docker volume is brought up to date when possible.
+
+## Quick start (developers)
 
 ```bash
 # 1. Env file (defaults: 127.0.0.1:5433)
@@ -44,7 +61,7 @@ copy .env.example .env
 # 2. Start PostgreSQL in Docker
 docker compose up -d
 
-# 3. Create all tables/columns (client site: double-click create_table.bat)
+# 3. Create all tables/columns
 pip install -r requirements.txt
 python scripts/table_creation.py
 
@@ -53,18 +70,15 @@ python scripts/seed_admin.py
 streamlit run app.py
 ```
 
-The app also runs idempotent migrations on startup/login (`db/migrate.py`), so an
-older Docker volume is brought up to date automatically (e.g. `user_roles`).
-
-Or double-click `run_app.bat` (after `seed_admin.py` once).
+Or double-click `run_app.bat` (after `seed_admin.bat` once).
 
 Open http://localhost:8510 and sign in.
 
 ### Default admin
 
-| Username | Password   |
-|----------|------------|
-| `admin`  | `Admin@123` |
+After `copy .env.example .env`, set **`ADMIN_PASSWORD`** in `.env`. On first install,
+`seed_admin.py` (or app startup) creates username **`admin`** with that password if no
+admin exists yet. Change it after first login.
 
 Admin registers other users with a temporary password. Those users **must change password on first login** before using the app.
 
@@ -79,7 +93,9 @@ Each staff account may have **1 or 2 roles** (e.g. reception + analyst). The **a
 | **analyst** | Analyst (protocol + calculations) |
 | **reviewer** | Reviewer (review both + final PDF); may also open Reception to edit customer master |
 
-**Credentials** (Docker DB): host `127.0.0.1`, port `5433`, user `sls_user`, password `sls_secure_password`, db `sls_lab`.
+**Database connection** (non-secret defaults in [`.env.example`](.env.example)): set
+**`POSTGRES_PASSWORD`** (and other `POSTGRES_*` values if needed) in your local `.env`.
+Docker Compose reads that file; `.env` is not committed to git.
 
 ## Multi-user login and operation
 
@@ -132,6 +148,15 @@ Cleanup (auto on app open, or manual):
     python scripts/cleanup_expired_samples.py
 ```
 
+## Documentation (CSV / handoff)
+
+| Document | Path |
+|----------|------|
+| Application architecture (functional + technical + pytest map) | `docs/ARCHITECTURE_Application_Overview.docx` — regenerate with `run_validation.bat` / `run_validation.py` (or `python scripts/write_architecture_docx.py`) |
+| Database backup & recovery SOP | `docs/SOP_Database_Backup_and_Recovery.docx` — regenerate with `python scripts/write_backup_recovery_sop_docx.py` |
+| Manual test cases | `docs/test-cases/` |
+| Validation package (URS, FS/DS, IQ, OQ, …) | `run_validation.bat` / `run_validation.py` → `docs/validation/generated/` |
+
 ## Project structure
 
 ```
@@ -168,31 +193,22 @@ CTR headers (`test_requests`) are kept for audit; only expired **sample** rows a
 
 Users (`users`) are permanent login accounts.
 
-## E2E demo document bundle
+## Document preview (CTR + protocol + final report)
 
-`run_e2e_demo.bat` (or `python scripts/generate_e2e_downloads.py`) generates sample
-CTR, protocol, and final report files under `downloads/e2e_demo/`.
+**Routine run:** `run_tests.bat` step 5 (`pytest -m app_preview`) writes realistic
+food / water / micro bundles under `tests/output_preview/app_flow/` (same services as
+Reception, Analyst, and Reviewer). Open `manifest.json` or `{category}_*_latest.pdf`
+per category. See [`docs/test-cases/09_DOCUMENT_PREVIEW.md`](docs/test-cases/09_DOCUMENT_PREVIEW.md).
 
-**Default (app flow):** requires PostgreSQL (`docker compose up -d`). The script runs
-the same service layer as the app:
+**Preview only:**
 
-1. **Reception** — `save_test_request()` (customer + sample in DB)
-2. **Analyst** — `upsert_protocol_header()` + `save_test_result()` per test
-3. **Reviewer** — `generate_final_report()` with ULR and marks sample `reported`
-
-**Offline fallback** (no database): `python scripts/generate_e2e_downloads.py --offline`
-
-Demo E2E pytest (not run by `run_tests.bat`): `pytest -m e2e tests/integration/test_e2e_app_flow.py`
-
-Routine test run: `run_tests.bat` runs the full suite **except** `-m e2e` demo flows.
-
-**Dummy CTR + protocol previews (unique GST, auto DB cleanup):** requires PostgreSQL.
-Included in `run_tests.bat` when Postgres is up. Writes files under
-`tests/output_preview/integration/` for visual review:
-
-```bash
-pytest tests/integration/test_dummy_document_generation.py -v -s
+```powershell
+docker compose up -d
+pytest -m app_preview tests/integration/test_app_document_bundle.py -v -s
 ```
+
+Multi-sample CTR layout checks (optional): `pytest tests/test_report_preview.py -v -s`
+→ `tests/output_preview/ctr/`.
 
 ## Analyst protocol (shared 11-test library)
 

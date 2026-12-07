@@ -231,6 +231,26 @@ def _mock_resolve_package_for_unit_tests(request, monkeypatch):
 _ANALYST_PW = "Temp@12"
 
 
+def cleanup_stale_app_flow_requests() -> None:
+    """Delete leftover app-flow test_requests that block fixed lab/sample codes."""
+    from db.connection import get_db
+
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    DELETE FROM test_requests
+                     WHERE lab_code = %s
+                        OR lab_code LIKE 'LAB/APP/%%'
+                    """,
+                    ("SLS/26/901",),
+                )
+            conn.commit()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def cleanup_test_data(
     *,
     gst: str | None = None,

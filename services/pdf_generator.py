@@ -35,6 +35,7 @@ from reportlab.platypus import (
 from services.ctr_verification import (
     CHECKLIST_TITLE,
     CUSTOMER_SIGNATURE_LABEL,
+    RECEIVER_SIGNATURE_LABEL,
     SAMPLE_SECTION_HEADING,
     SAMPLE_TABLE_HEADERS,
     ctr_signature_date,
@@ -47,7 +48,6 @@ from services.requests import (
     SampleRow,
     TestRequestData,
     ctr_parameters_display,
-    delivery_mode_is_selected,
 )
 
 # Visual constants — plain form look matching LLP template
@@ -124,7 +124,7 @@ SAMPLE_HEADER_HEIGHT = 0.35 * inch
 SAMPLE_ROW_HEIGHT = 0.30 * inch
 
 
-from services.ctr_symbols import bracket_mark, yes_no_option_line
+from services.ctr_symbols import delivery_option_line, service_option_line, yes_no_option_line
 from services.requests import effective_sample_request_details
 
 
@@ -133,16 +133,11 @@ def _yes_no(value: Optional[bool]) -> str:
 
 
 def _service_marks(service_type: str) -> str:
-    urgent = bracket_mark((service_type or "").strip().lower() == "urgent")
-    regular = bracket_mark((service_type or "").strip().lower() == "regular")
-    return f"Urgent  {urgent}          Regular  {regular}"
+    return service_option_line(service_type)
 
 
 def _delivery_marks(mode: str) -> str:
-    collect = bracket_mark(delivery_mode_is_selected(mode, "Collect"))
-    courier = bracket_mark(delivery_mode_is_selected(mode, "Courier"))
-    email = bracket_mark(delivery_mode_is_selected(mode, "Email/Whatsapp"))
-    return f"Collect  {collect}      Courier  {courier}      Email/Whatsapp  {email}"
+    return delivery_option_line(mode)
 
 
 def _fmt_date(d: Optional[date]) -> str:
@@ -163,6 +158,11 @@ def _escape(text: str) -> str:
 def _p(text: str, style: ParagraphStyle) -> Paragraph:
     """Plain user text — escape HTML metacharacters."""
     return Paragraph(_escape(text).replace("\n", "<br/>"), style)
+
+
+def _p_nowrap(text: str, style: ParagraphStyle) -> Paragraph:
+    """One line of option text. A checkbox must not wrap onto the next line."""
+    return Paragraph(f"<nobr>{_escape(text)}</nobr>", style)
 
 
 def _lv(label: str, value: str, style: ParagraphStyle) -> Paragraph:
@@ -432,11 +432,11 @@ def _generate_ctr_pdf(
         ],
         [
             _lv("Service required:", "", value),
-            _p(_service_marks(str(first_details.get("service_type") or "")), value),
+            _p_nowrap(_service_marks(str(first_details.get("service_type") or "")), value),
         ],
         [
             _lv("Mode of report delivery:", "", value),
-            _p(_delivery_marks(str(first_details.get("delivery_mode") or "")), value),
+            _p_nowrap(_delivery_marks(str(first_details.get("delivery_mode") or "")), value),
         ],
         [
             _lv("Payment Details:", "", value),
@@ -499,7 +499,7 @@ def _generate_ctr_pdf(
                 _p("", sign_style),
             ],
             [
-                _p("Receiver", sign_style),
+                _p(RECEIVER_SIGNATURE_LABEL, sign_style),
                 _p("", sign_style),
             ],
         ],
@@ -521,8 +521,7 @@ def _generate_ctr_pdf(
     for index, sample in enumerate(filled, start=1):
         details = effective_sample_request_details(sample, data)
         storage_temp = str(details.get("storage_temperature") or "")
-        if index > 1:
-            story.append(PageBreak())
+        story.append(PageBreak())
         sample_block: list = [
             Paragraph(CHECKLIST_TITLE, section_style),
             _build_verification_table(

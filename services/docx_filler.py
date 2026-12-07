@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Optional
 
 from docx import Document
-from docx.enum.text import WD_BREAK
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.table import Table
@@ -26,19 +25,19 @@ from docx.table import Table
 from services.ctr_verification import (
     CHECKLIST_TITLE,
     CUSTOMER_SIGNATURE_LABEL,
+    RECEIVER_SIGNATURE_LABEL,
     SAMPLE_SECTION_HEADING,
     SAMPLE_TABLE_HEADERS,
     ctr_signature_date,
     ctr_test_names_for_sample,
     verification_checklist_rows,
 )
-from services.ctr_symbols import bracket_mark, yes_no_option_line
+from services.ctr_symbols import delivery_option_line, service_option_line, yes_no_option_line
 from services.customers import format_contacts_for_display
 from services.requests import (
     SampleRow,
     TestRequestData,
     ctr_parameters_display,
-    delivery_mode_is_selected,
     effective_sample_request_details,
 )
 from docx.text.paragraph import Paragraph
@@ -77,19 +76,29 @@ def _yes_no_cell(value: Optional[bool]) -> str:
 
 
 def _service_cell(service_type: str) -> str:
-    """Urgent / Regular options as on the Word form."""
-    s = (service_type or "").strip().lower()
-    urgent = bracket_mark(s == "urgent")
-    regular = bracket_mark(s == "regular")
-    return f"Urgent\t{urgent}\t\t\tRegular\t{regular}"
+    """Urgent / Regular options on one line inside the value cell."""
+    return service_option_line(service_type)
 
 
 def _delivery_cell(mode: str) -> str:
-    """Collect / Courier / Email/Whatsapp options as on the Word form."""
-    collect = bracket_mark(delivery_mode_is_selected(mode, "Collect"))
-    courier = bracket_mark(delivery_mode_is_selected(mode, "Courier"))
-    email = bracket_mark(delivery_mode_is_selected(mode, "Email/Whatsapp"))
-    return f"Collect\t{collect}\t Courier\t{courier}\t  Email/Whatsapp\t{email}"
+    """Collect / Courier / Email/Whatsapp options on one line."""
+    return delivery_option_line(mode)
+
+
+def _clear_paragraph_tab_stops(paragraph) -> None:
+    """Drop template tab stops so a checkbox cannot be pushed past the cell edge."""
+    p_pr = paragraph._p.pPr
+    if p_pr is None:
+        return
+    for tabs in list(p_pr.findall(qn("w:tabs"))):
+        p_pr.remove(tabs)
+
+
+def _set_option_line(cell, text: str) -> None:
+    """Write a one-line option list and remove tab stops inherited from the template."""
+    _set_cell_text(cell, text)
+    for paragraph in cell.paragraphs:
+        _clear_paragraph_tab_stops(paragraph)
 
 
 def _set_cell_text(cell, text: str) -> None:
@@ -115,14 +124,22 @@ def _append_to_label(cell, label_prefix: str, value: str) -> None:
     _set_cell_text(cell, f"{label_prefix} {value}".strip())
 
 
-def _add_page_break(doc: Document) -> None:
-    paragraph = doc.add_paragraph()
-    run = paragraph.add_run()
-    run.add_break(WD_BREAK.PAGE)
+def _page_break_before(paragraph: Paragraph) -> None:
+    """Start this paragraph on a new page without an empty break paragraph."""
+    p_pr = paragraph._element.get_or_add_pPr()
+    if p_pr.find(qn("w:pageBreakBefore")) is None:
+        p_pr.append(OxmlElement("w:pageBreakBefore"))
 
 
 def _style_ctr_heading(paragraph: Paragraph) -> None:
     compact_paragraph_spacing(paragraph, space_before_pt=4, space_after_pt=2)
+
+
+def _keep_heading_with_next(paragraph: Paragraph) -> None:
+    """Keep the heading on the same page as the table that follows it."""
+    p_pr = paragraph._element.get_or_add_pPr()
+    if p_pr.find(qn("w:keepNext")) is None:
+        p_pr.append(OxmlElement("w:keepNext"))
 
 
 def _add_ctr_bold_heading(doc: Document, text: str) -> Paragraph:
@@ -217,7 +234,7 @@ def _apply_ctr_signature_block(
     generated_at: str,
     request_date: Optional[date],
 ) -> None:
-    """Replace template Receiver line with name, date, Receiver | customer sign."""
+    """Replace template Receiver line with name, date, receiver sign | customer sign."""
     idx = find_paragraph(doc, "Sign & date")
     if idx is not None:
         element = doc.paragraphs[idx]._element
@@ -245,7 +262,7 @@ def _apply_ctr_signature_block(
     _set_cell_text(sign_table.rows[0].cells[1], CUSTOMER_SIGNATURE_LABEL)
     _set_cell_text(sign_table.rows[1].cells[0], sig_date)
     _set_cell_text(sign_table.rows[1].cells[1], "")
-    _set_cell_text(sign_table.rows[2].cells[0], "Receiver")
+    _set_cell_text(sign_table.rows[2].cells[0], RECEIVER_SIGNATURE_LABEL)
     _set_cell_text(sign_table.rows[2].cells[1], "")
     apply_table_cell_font_size(sign_table, size_pt=11)
 
@@ -363,13 +380,13 @@ def fill_docx_bytes(
         )
 
         _set_cell_text(t0.rows[9].cells[0], "Service required:")
-        _set_cell_text(
+        _set_option_line(
             t0.rows[9].cells[1],
             _service_cell(str(first_details.get("service_type") or "")),
         )
 
         _set_cell_text(t0.rows[10].cells[0], "Mode of report delivery:")
-        _set_cell_text(
+        _set_option_line(
             t0.rows[10].cells[1],
             _delivery_cell(str(first_details.get("delivery_mode") or "")),
         )
@@ -398,9 +415,9 @@ def fill_docx_bytes(
     for index, sample in enumerate(filled, start=1):
         details = effective_sample_request_details(sample, data)
         storage_temp = str(details.get("storage_temperature") or "")
-        if index > 1:
-            _add_page_break(doc)
-        _add_ctr_bold_heading(doc, CHECKLIST_TITLE)
+        checklist_heading = _add_ctr_bold_heading(doc, CHECKLIST_TITLE)
+        _page_break_before(checklist_heading)
+        _keep_heading_with_next(checklist_heading)
         _add_verification_table(doc, sample, storage_temperature=storage_temp)
         _add_ctr_bold_heading(doc, SAMPLE_SECTION_HEADING)
         _add_sample_table(

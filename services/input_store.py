@@ -43,12 +43,19 @@ def inputs_for_calculation(stored: dict[str, Any]) -> dict[str, Any]:
 def merge_saved_inputs(
     existing: dict[str, Any] | None,
     new_form: dict[str, Any],
+    *,
+    save_mode: str = "replace",
 ) -> dict[str, Any]:
     """
-    Preserve first-save readings at top level; store later edits under ``recalc``.
+    ``replace`` overwrites column-1 readings (corrections stay in one column).
+
+    ``recalc`` preserves first-save readings and stores later edits under ``recalc``.
     """
     new_clean = primary_inputs(new_form)
     if not existing:
+        return new_clean
+
+    if save_mode == "replace":
         return new_clean
 
     primary = primary_inputs(existing)

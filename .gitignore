@@ -8,17 +8,39 @@ env/
 
 # Environment / secrets
 .env
+.env.*
+!.env.example
+*.dump
 
 # IDE / OS
 .idea/
 .vscode/
+.cursor/
 .DS_Store
 Thumbs.db
 
-# Generated outputs (if saved to disk later)
+# Python test cache and logs
+.pytest_cache/
+*.log
+
+# Generated outputs (tests recreate these; do not commit)
 outputs/
+downloads/
+output_preview/
+tmp/
+tests/tmp/
+tests/output_preview/
 *.pdf
 !reference/**
 
+# Scratch worksheets at repo root
+/Energy.docx
+/Protein.docx
+/sugar.docx
+/total_sugar.docx
+
 # Streamlit
 .streamlit/secrets.toml
+
+# Microsoft Office lock files (must follow the reference exception)
+~$*

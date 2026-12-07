@@ -19,12 +19,8 @@ CREATE TABLE IF NOT EXISTS sample_test_packages (
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_sample_test_packages_unique
-    ON sample_test_packages (
-        lower(trim(sample_product_name)),
-        package_type,
-        category
-    );
+-- Partial unique index: see db/schema.sql and migrate_dedupe_packages.sql
+DROP INDEX IF EXISTS idx_sample_test_packages_unique;
 
 CREATE INDEX IF NOT EXISTS idx_sample_test_packages_active
     ON sample_test_packages (is_active, lower(trim(sample_product_name)));

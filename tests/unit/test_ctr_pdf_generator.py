@@ -74,8 +74,7 @@ class TestCtrPdfGenerator:
             generated_at="2026-09-22 12:00",
         )
         text = _pdf_text(pdf)
-        assert "Receiver's Sign" not in text
-        assert "Receiver" in text
+        assert "Receiver's Sign and Date" in text
         assert "Priya Reception" in text
         assert "Customer Signature" in text
 
@@ -105,8 +104,7 @@ class TestCtrPdfGenerator:
         assert "CaCO3" in text
         assert "\u2083" not in text
         assert "ravi@example.com" in text
-        assert "Receiver's Sign" not in text
-        assert "Receiver" in text
+        assert "Receiver's Sign and Date" in text
         assert "Sample Description & tests to be performed:" in text
         assert "Potable Water" in text
         assert "Sample Verification Checklist" in text
@@ -114,11 +112,21 @@ class TestCtrPdfGenerator:
 
     def test_delivery_mode_supports_multiple_selections(self):
         data = _ctr_request()
-        data.delivery_mode = "Collect, Courier"
-        text = _pdf_text(_generate_ctr_pdf(data))
+        data.service_type = "Urgent"
+        data.delivery_mode = "Collect, Courier, Email/Whatsapp"
+        text = _pdf_text(_generate_ctr_pdf(data)).replace("\u00a0", " ")
+        assert "Urgent  [✓]" in text
+        assert "Regular  [ ]" in text
         assert "Collect [✓]" in text
         assert "Courier [✓]" in text
-        assert "Email/Whatsapp [ ]" in text
+        assert "Email/Whatsapp [✓]" in text
+        delivery_lines = [
+            line
+            for line in text.splitlines()
+            if "Collect" in line and "Email/Whatsapp" in line
+        ]
+        assert delivery_lines, text
+        assert "Courier" in delivery_lines[0]
 
     def test_ctr_pdf_one_sample_has_two_pages(self):
         pdf = _generate_ctr_pdf(_ctr_request())
@@ -135,9 +143,11 @@ class TestCtrPdfGenerator:
         assert len(reader.pages) == 2
         page1 = reader.pages[0].extract_text() or ""
         assert "Priya Reception" in page1
-        assert "Receiver" in page1
+        assert "Receiver's Sign and Date" in page1
         assert "Customer Signature" in page1
+        assert "Sample Verification Checklist" not in page1
         page2 = reader.pages[1].extract_text() or ""
+        assert "Sample Verification Checklist" in page2
         assert "Checked for Sample Quantity" in page2
         assert "Tests to be performed:" in page2
         assert "Moisture" in page2
@@ -196,8 +206,11 @@ class TestCtrPdfGenerator:
         )
         reader = PdfReader(BytesIO(_generate_ctr_pdf(req)))
         assert len(reader.pages) == 3
+        page1 = reader.pages[0].extract_text() or ""
         page2 = reader.pages[1].extract_text() or ""
         page3 = reader.pages[2].extract_text() or ""
+        assert "Sample Verification Checklist" not in page1
+        assert "Sample Verification Checklist" in page2
         assert "sauce" in page2
         assert "honey" not in page2
         assert "honey" in page3

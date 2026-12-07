@@ -50,15 +50,8 @@ ALTER TABLE request_samples
     ALTER COLUMN updated_at SET DEFAULT NOW(),
     ALTER COLUMN expires_at SET DEFAULT (NOW() + INTERVAL '50 days');
 
--- Unique sample codes
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'request_samples_sample_code_key'
-    ) THEN
-        ALTER TABLE request_samples ADD CONSTRAINT request_samples_sample_code_key UNIQUE (sample_code);
-    END IF;
-END $$;
+-- Sample codes may repeat across requests.
+ALTER TABLE request_samples DROP CONSTRAINT IF EXISTS request_samples_sample_code_key;
 
 -- Status check constraint
 DO $$

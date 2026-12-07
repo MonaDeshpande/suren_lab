@@ -9,6 +9,8 @@ from services.number_format import (
     format_final_number,
     format_input_number,
     format_report_number,
+    numeric_text_for_decimals,
+    parse_comparison_result,
     strip_analyst_label_suffix,
     validate_max_decimals,
 )
@@ -44,6 +46,30 @@ def test_format_report_number_pads_under_ten():
     assert format_report_number("6.00") == "06.00"
     assert format_report_number("12.34") == "12.34"
     assert format_report_number("Absent") == "Absent"
+    assert format_report_number("<1") == "<1"
+
+
+def test_parse_comparison_result_normalizes_limits():
+    assert parse_comparison_result("<1") == "<1"
+    assert parse_comparison_result("< 1") == "<1"
+    assert parse_comparison_result("<= 0.5") == "<=0.5"
+    assert parse_comparison_result(">= 10") == ">=10"
+    assert parse_comparison_result(">2.5") == ">2.5"
+    assert parse_comparison_result("≤1") == "<=1"
+    assert parse_comparison_result("≥ 2") == ">=2"
+    assert parse_comparison_result("1.2") is None
+    assert parse_comparison_result("") is None
+    assert numeric_text_for_decimals("<1.23456") == "1.23456"
+    with pytest.raises(ValueError, match="limit such as <1"):
+        parse_comparison_result("<")
+    with pytest.raises(ValueError, match="limit such as <1"):
+        parse_comparison_result("<abc")
+
+
+def test_validate_max_decimals_checks_limit_number():
+    validate_max_decimals("<1.2345", 4)
+    with pytest.raises(ValueError):
+        validate_max_decimals("<1.23456", 4)
 
 
 def test_strip_analyst_label_suffix():

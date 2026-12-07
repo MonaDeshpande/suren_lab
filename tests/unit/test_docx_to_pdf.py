@@ -137,7 +137,7 @@ def test_generate_protocol_documents_returns_pdf_and_error(monkeypatch):
     monkeypatch.setattr(
         protocol_pdf,
         "convert_docx_bytes_to_pdf",
-        lambda _b: (fake_pdf, None),
+        lambda _b, **_k: (fake_pdf, None),
     )
     monkeypatch.setattr(
         protocol_pdf,
@@ -164,7 +164,7 @@ def test_generate_protocol_documents_propagates_pdf_error(monkeypatch):
     monkeypatch.setattr(
         protocol_pdf,
         "convert_docx_bytes_to_pdf",
-        lambda _b: (None, "Microsoft Word conversion failed: busy"),
+        lambda _b, **_k: (None, "Microsoft Word conversion failed: busy"),
     )
     monkeypatch.setattr(
         protocol_pdf,

@@ -239,6 +239,12 @@
 
 ---
 
+## Custom formulas (Admin)
+
+Manual test cases **TC-CF-001…007** (create by category, 6-trial validation, activate for Reception/Analyst): see **[10_CUSTOM_FORMULAS.md](10_CUSTOM_FORMULAS.md)**.
+
+---
+
 ## TC-ADM-015 — Audit log visible (newest first)
 
 | Field | Value |

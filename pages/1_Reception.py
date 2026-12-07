@@ -25,6 +25,7 @@ from services.branding import ORGANIZATION_NAME  # noqa: E402
 from services.auth import get_session_user  # noqa: E402
 from services.requests import (  # noqa: E402
     get_test_request,
+    list_recent_test_requests,
     search_test_requests,
     update_test_request,
     validate_request,
@@ -36,6 +37,7 @@ from ui.components import (  # noqa: E402
     RECEPTION_TAB_CUSTOMERS,
     RECEPTION_TAB_EDIT,
     RECEPTION_TAB_NEW,
+    RECEPTION_TAB_PARAMETERS,
     RECEPTION_TAB_REGISTRATION,
     RECEPTION_TABS,
     apply_request_prefill,
@@ -50,6 +52,8 @@ from ui.components import (  # noqa: E402
 from ui.customer_master_panel import render_customer_master_panel  # noqa: E402
 from ui.new_sample_registration_panel import render_new_sample_registration_panel  # noqa: E402
 from ui.reception_save import render_ctr_downloads  # noqa: E402
+from ui.parameters_panel import render_parameters_panel  # noqa: E402
+from ui.reception_parameter_notices import render_reception_parameter_notices  # noqa: E402
 from ui.test_packages_panel import render_test_packages_panel  # noqa: E402
 
 st.set_page_config(
@@ -82,10 +86,26 @@ def _on_edit_request_select() -> None:
         apply_request_prefill(request_data)
 
 
+def _load_edit_request_results(search_q: str) -> None:
+    query = (search_q or "").strip()
+    try:
+        if query:
+            st.session_state["edit_request_results"] = search_test_requests(query)
+            st.session_state["edit_request_list_mode"] = "search"
+        else:
+            st.session_state["edit_request_results"] = list_recent_test_requests()
+            st.session_state["edit_request_list_mode"] = "recent"
+    except Exception as exc:  # noqa: BLE001
+        st.warning(f"Search failed: {exc}")
+        st.session_state["edit_request_results"] = []
+        st.session_state["edit_request_list_mode"] = "search" if query else "recent"
+
+
 def _edit_request_flow(actor) -> None:
     render_section_title(
         "Find existing request",
-        "Search by lab code, sample code, or customer name.",
+        "Requests entered in the last 10 days are listed below. "
+        "Search by lab code, sample code, or customer name to open an older request.",
     )
     c1, c2 = st.columns([3, 1])
     with c1:
@@ -100,16 +120,22 @@ def _edit_request_flow(actor) -> None:
         do_search = st.button("Search requests", use_container_width=True)
 
     if do_search or "edit_request_results" not in st.session_state:
-        try:
-            st.session_state["edit_request_results"] = search_test_requests(search_q)
-        except Exception as exc:  # noqa: BLE001
-            st.warning(f"Search failed: {exc}")
-            st.session_state["edit_request_results"] = []
+        _load_edit_request_results(search_q)
 
     results = st.session_state.get("edit_request_results", [])
+    list_mode = st.session_state.get("edit_request_list_mode", "recent")
     if not results:
-        st.info("No matching requests. Try another search term.")
+        if list_mode == "search":
+            st.info("No matching requests. Try another search term.")
+        else:
+            st.info("No requests entered in the last 10 days.")
         return
+    if list_mode == "recent":
+        st.caption(
+            "Open a request to add or remove samples. "
+            "The lab code stays the same, and each sample is numbered "
+            "SLS/26/880/01, /02, and so on."
+        )
 
     options = [_edit_request_option_label(r) for r in results]
     choice = st.selectbox(
@@ -142,10 +168,19 @@ def _edit_request_flow(actor) -> None:
         submit_label="Save changes & regenerate form",
         actor=actor,
     )
+    from ui.reception_save import render_ctr_form_previews
+
     if result is None:
+        render_ctr_form_previews()
         return
 
-    data, edit_reason = result
+    data, edit_reason, action = result
+    if action == "preview":
+        from ui.reception_save import render_ctr_preview_only
+
+        render_ctr_preview_only(data, actor)
+        return
+    render_ctr_form_previews()
     if not require_edit_reason(edit_reason):
         return
 
@@ -159,6 +194,12 @@ def _edit_request_flow(actor) -> None:
     for w in validation_warnings(data):
         st.warning(w)
 
+    from ui.reception_save import CTR_PREVIEW_FP_KEY, _ctr_fingerprint
+    from ui.report_preview import require_matching_preview
+
+    if not require_matching_preview(CTR_PREVIEW_FP_KEY, _ctr_fingerprint(data)):
+        return
+
     gen_by = document_actor_display_name(actor)
     gen_at = format_stamp_datetime(now_lab())
 
@@ -169,6 +210,7 @@ def _edit_request_flow(actor) -> None:
         st.error(f"Update failed: {exc}")
         return
 
+    st.session_state.pop("_prefill_request_key", None)
     render_ctr_downloads(saved, actor, gen_by, gen_at)
 
 
@@ -194,6 +236,8 @@ def main() -> None:
         st.error("Database not connected. Start Docker Postgres, then refresh.")
         st.stop()
 
+    render_reception_parameter_notices()
+
     if not st.session_state.get("_reception_purged"):
         try:
             delete_expired_samples(actor=actor)
@@ -204,6 +248,46 @@ def main() -> None:
     if "reception_workspace" not in st.session_state:
         st.session_state["reception_workspace"] = RECEPTION_TAB_NEW
 
+    st.markdown(
+        """
+        <style>
+        #sls-reception-nav { display: none; }
+        [data-testid="stElementContainer"]:has(#sls-reception-nav) + [data-testid="stElementContainer"] [data-testid="stRadio"] [role="radiogroup"],
+        .element-container:has(#sls-reception-nav) + .element-container [data-testid="stRadio"] [role="radiogroup"] {
+          background: #ffffff;
+          border: 1px solid #d5e4e9;
+          border-radius: 12px;
+          padding: 0.3rem;
+          gap: 0.25rem;
+          width: fit-content;
+          max-width: 100%;
+          flex-wrap: wrap;
+        }
+        [data-testid="stElementContainer"]:has(#sls-reception-nav) + [data-testid="stElementContainer"] [data-testid="stRadio"] label[data-baseweb="radio"],
+        .element-container:has(#sls-reception-nav) + .element-container [data-testid="stRadio"] label[data-baseweb="radio"] {
+          border-radius: 8px;
+          padding: 0.28rem 0.8rem;
+          margin: 0;
+        }
+        [data-testid="stElementContainer"]:has(#sls-reception-nav) + [data-testid="stElementContainer"] [data-testid="stRadio"] label[data-baseweb="radio"] > div > span,
+        .element-container:has(#sls-reception-nav) + .element-container [data-testid="stRadio"] label[data-baseweb="radio"] > div > span {
+          display: none !important;
+        }
+        [data-testid="stElementContainer"]:has(#sls-reception-nav) + [data-testid="stElementContainer"] [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked),
+        .element-container:has(#sls-reception-nav) + .element-container [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) {
+          background: #0b3d4a;
+        }
+        [data-testid="stElementContainer"]:has(#sls-reception-nav) + [data-testid="stElementContainer"] [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) p,
+        [data-testid="stElementContainer"]:has(#sls-reception-nav) + [data-testid="stElementContainer"] [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) div,
+        .element-container:has(#sls-reception-nav) + .element-container [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) p,
+        .element-container:has(#sls-reception-nav) + .element-container [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) div {
+          color: #f5fbfc !important;
+        }
+        </style>
+        <div id="sls-reception-nav"></div>
+        """,
+        unsafe_allow_html=True,
+    )
     st.radio(
         "Reception workspace",
         options=list(RECEPTION_TABS),
@@ -216,6 +300,8 @@ def main() -> None:
     workspace = st.session_state["reception_workspace"]
     if workspace == RECEPTION_TAB_REGISTRATION:
         render_test_packages_panel(actor)
+    elif workspace == RECEPTION_TAB_PARAMETERS:
+        render_parameters_panel()
     elif workspace == RECEPTION_TAB_CUSTOMERS:
         render_customer_master_panel(actor)
     elif workspace == RECEPTION_TAB_NEW:

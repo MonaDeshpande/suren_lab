@@ -11,6 +11,7 @@ from datetime import date
 from typing import Optional
 
 from services.protocols.test_catalog import (
+    CATEGORY_FOOD,
     CATEGORY_MICRO,
     CATEGORY_WATER,
     TEST_CATALOG,
@@ -40,20 +41,95 @@ def _fmt_verify_date(d: Optional[date]) -> str:
     return d.strftime("%d/%m/%Y")
 
 
+def _ctr_display_name(test_key: str) -> str:
+    """Name printed on the CTR, including custom formulas outside the built-in catalog."""
+    from services.protocols.test_catalog import get_test
+
+    if test_key in TEST_CATALOG:
+        name = TEST_CATALOG[test_key].name
+    else:
+        try:
+            name = get_test(test_key).name
+        except KeyError:
+            return ""
+    return normalize_ctr_display_text(name)
+
+
+def _logo_list_keys_for_sample(sample: SampleRow) -> list[str]:
+    """With-logo and/or without-logo keys for the sample's report format."""
+    from services.samples import (
+        REPORT_FORMAT_BOTH,
+        REPORT_FORMAT_WITHOUT_LOGO,
+        normalize_report_format,
+    )
+
+    fmt = normalize_report_format(sample.report_format)
+    wl = [k for k in (sample.tests_with_logo or []) if k]
+    nwl = [k for k in (sample.tests_without_logo or []) if k]
+    if fmt == REPORT_FORMAT_WITHOUT_LOGO:
+        return nwl
+    if fmt == REPORT_FORMAT_BOTH:
+        merged: list[str] = []
+        seen: set[str] = set()
+        for key in wl + nwl:
+            if key not in seen:
+                seen.add(key)
+                merged.append(key)
+        return merged
+    return wl
+
+
+def _ctr_named_lines(sample: SampleRow) -> list[str]:
+    from services.test_methods import format_test_with_method
+
+    lines: list[str] = []
+    seen: set[str] = set()
+    for item in getattr(sample, "named_pending_tests", None) or []:
+        name = str((item or {}).get("name") or "").strip()
+        if not name or name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        lines.append(format_test_with_method(name, str((item or {}).get("method") or "")))
+    return lines
+
+
 def ctr_test_names_for_sample(sample: SampleRow) -> list[str]:
-    """Catalog test display names for the tests block below each sample table."""
+    """Test display names for the tests block below each sample table."""
     cat = normalize_category(sample.category)
-    keys = list(sample.test_keys or [])
+    keys = [k for k in (sample.test_keys or []) if k]
+    if not keys and cat == CATEGORY_FOOD:
+        keys = _logo_list_keys_for_sample(sample)
     if not keys and cat in (CATEGORY_WATER, CATEGORY_MICRO):
         keys = default_test_keys_for_category(cat)
-    keys = filter_keys_for_category(keys, cat)
-    names = [
-        normalize_ctr_display_text(TEST_CATALOG[k].name)
-        for k in keys
-        if k in TEST_CATALOG
-    ]
+    else:
+        allowed = set(filter_keys_for_category(keys, cat))
+        # Keep an explicit selection even when it is a custom test the
+        # category filter does not list.
+        keys = [k for k in keys if k in allowed or k not in TEST_CATALOG]
+    chosen = getattr(sample, "chosen_methods", None) or {}
+    parameters = getattr(sample, "chosen_parameters", None) or {}
+    from services.test_parameters import format_test_with_parameter
+
+    names: list[str] = []
+    seen: set[str] = set()
+    for key in keys:
+        if key in seen:
+            continue
+        seen.add(key)
+        name = _ctr_display_name(key)
+        if name:
+            names.append(
+                format_test_with_parameter(
+                    name,
+                    str(parameters.get(key) or ""),
+                    str(chosen.get(key) or ""),
+                )
+            )
+    names.extend(_ctr_named_lines(sample))
     if names:
         return names
+    if cat == CATEGORY_FOOD:
+        return []
     param = (sample.parameters or "").strip()
     if param:
         return [part.strip() for part in param.split(",") if part.strip()]
@@ -128,6 +204,7 @@ SAMPLE_TABLE_HEADERS = (
 )
 
 CUSTOMER_SIGNATURE_LABEL = "Customer Signature & date:"
+RECEIVER_SIGNATURE_LABEL = "Receiver's Sign and Date"
 
 
 def ctr_signature_date(
