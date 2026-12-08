@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import json
 
-from services.protocol_store import TestResultRow
+from services.input_store import inputs_for_calculation
+from services.protocol_docx import _conducted_keys, unsaved_selected_test_names
+from services.protocol_store import (
+    TestResultRow,
+    skip_confirmation_accepted,
+)
 from services.protocols.test_catalog import (
     WATER_MICRO_TEST_KEYS,
     WATER_TEST_KEYS,
 )
-from services.protocol_docx import unsaved_selected_test_names
 from services.samples import (
     REPORT_FORMAT_BOTH,
     SampleRecord,
@@ -18,6 +22,7 @@ from services.samples import (
     dedupe_samples_by_code,
     logo_test_keys,
     no_logo_test_keys,
+    report_keys_for_sample,
     worksheet_result_is_saved,
     water_analyst_test_keys,
 )
@@ -144,6 +149,23 @@ class TestAnalystTestChecklistRows:
         assert any("ash" in name.lower() for name in missing)
 
 
+def test_sucrose_request_adds_working_tests_for_the_analyst_only():
+    sample = _food_sample(tests_json=json.dumps(["sucrose"]))
+    assert sample.selected_test_keys() == ["sucrose"]
+    keys = assigned_test_keys_for_sample(sample)
+    assert keys == ["moisture", "invert_sugar", "reducing_sugar", "sucrose"]
+    rows = analyst_test_checklist_rows(sample, [])
+    names = [row["Test"] for row in rows]
+    assert len(rows) == 4
+    assert all(row["Status"] == "Pending" for row in rows)
+    assert any("moisture" in name.lower() for name in names)
+    assert any("sucrose" in name.lower() for name in names)
+    missing = unsaved_selected_test_names(sample, [])
+    assert len(missing) == 4
+    report_keys = report_keys_for_sample(sample)
+    assert report_keys == ["sucrose"]
+
+
 class TestBothReportFormatAnalystVisibility:
     def test_both_format_selected_test_keys_union(self):
         sample = _food_both_sample()
@@ -218,3 +240,46 @@ class TestWorksheetResultIsSaved:
             result_numeric=None,
         )
         assert worksheet_result_is_saved(row) is True
+
+
+def _skipped_ash_row() -> TestResultRow:
+    return TestResultRow(
+        test_key="total_ash",
+        test_name="Total ash",
+        method="",
+        unit="",
+        inputs={"skipped": True},
+        result_value="",
+        result_numeric=None,
+    )
+
+
+def test_skip_confirmation_accepts_only_yes():
+    assert skip_confirmation_accepted("yes") is True
+    assert skip_confirmation_accepted("Yes") is True
+    assert skip_confirmation_accepted(" yes ") is True
+    assert skip_confirmation_accepted("y") is False
+    assert skip_confirmation_accepted("") is False
+    assert skip_confirmation_accepted(None) is False
+
+
+def test_skipped_row_is_not_pending_or_conducted():
+    sample = _food_sample()
+    skipped = _skipped_ash_row()
+    rows = analyst_test_checklist_rows(sample, [skipped])
+    ash = next(row for row in rows if "ash" in row["Test"].lower())
+    moisture = next(row for row in rows if "moisture" in row["Test"].lower())
+    assert ash["Status"] == "Skipped"
+    assert ash["Result"] == "Not required"
+    assert moisture["Status"] == "Pending"
+    missing = unsaved_selected_test_names(sample, [skipped])
+    assert all("ash" not in name.lower() for name in missing)
+    assert any("moisture" in name.lower() for name in missing)
+    assert "total_ash" not in _conducted_keys([skipped])
+
+
+def test_skipped_flag_is_not_a_saved_worksheet():
+    skipped = _skipped_ash_row()
+    assert worksheet_result_is_saved(skipped) is False
+    assert inputs_for_calculation({"skipped": True, "w": "5"}) == {"w": "5"}
+    assert inputs_for_calculation({"skipped": True}) == {}

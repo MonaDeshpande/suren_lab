@@ -17,6 +17,21 @@ from services.protocols.test_catalog import (
 )
 
 
+def water_micro_observation_sheet() -> dict[str, Any]:
+    """Required water micro worksheet fields for both Coliform and E. coli."""
+    return {
+        "coliform_volume_ml": "100",
+        "ecoli_volume_ml": "100",
+        "incubation_from": "27/07/2026",
+        "incubation_to": "28/07/2026",
+        "pink_colonies": "Not Observed",
+        "oxidase": "Negative",
+        "blue_colonies": "Not observed",
+        "coliform_result": "Absent",
+        "ecoli_result": "Absent",
+    }
+
+
 def water_analyst_inputs() -> dict[str, dict[str, Any]]:
     proc_tc = default_water_micro_procedure("water_total_coliform")
     proc_ec = default_water_micro_procedure("water_e_coli")
@@ -32,8 +47,14 @@ def water_analyst_inputs() -> dict[str, dict[str, Any]]:
         "magnesium": {},
         "odor": {"odor_obs": "Agreeable"},
         "turbidity": {"turbidity": "0.8"},
-        "water_total_coliform": {"procedure": proc_tc, "result_obs": "absent"},
-        "water_e_coli": {"procedure": proc_ec, "result_obs": "absent"},
+        "water_total_coliform": {
+            **water_micro_observation_sheet(),
+            "procedure": proc_tc,
+        },
+        "water_e_coli": {
+            **water_micro_observation_sheet(),
+            "procedure": proc_ec,
+        },
     }
 
 

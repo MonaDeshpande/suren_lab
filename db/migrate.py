@@ -67,6 +67,8 @@ _MIGRATION_FILES = (
     "migrate_formula_layouts.sql",
     "migrate_reception_sample_fields.sql",
     "migrate_test_parameters.sql",
+    "migrate_test_specifications.sql",
+    "migrate_test_remarks.sql",
 )
 
 _applied = False

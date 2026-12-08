@@ -102,6 +102,39 @@ def set_paragraph_by_marker(doc: Document, marker: str, new_text: str) -> bool:
         return False
     set_paragraph_text(doc.paragraphs[idx], new_text)
     return True
+def _existing_header_footer_parts(section):
+    """Header and footer parts already stored on the section.
+
+    Reading ``section.header`` creates an empty header when the template has
+    none. That steals body space and can add a blank page on PDF export.
+    """
+    sect = section._sectPr
+    parts = []
+    if sect.find(qn("w:headerReference")) is not None:
+        parts.append(section.header)
+        if sect.find(qn("w:titlePg")) is not None:
+            parts.append(section.first_page_header)
+        if sect.find(qn("w:evenAndOddHeaders")) is not None:
+            parts.append(section.even_page_header)
+    if sect.find(qn("w:footerReference")) is not None:
+        parts.append(section.footer)
+        if sect.find(qn("w:titlePg")) is not None:
+            parts.append(section.first_page_footer)
+        if sect.find(qn("w:evenAndOddHeaders")) is not None:
+            parts.append(section.even_page_footer)
+    return parts
+
+
+def _iter_part_paragraphs(part):
+    for para in part.paragraphs:
+        yield para
+    for table in part.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                for para in cell.paragraphs:
+                    yield para
+
+
 def _iter_all_paragraphs(doc: Document):
     """Yield every paragraph in body, tables, headers, and footers."""
     for para in doc.paragraphs:
@@ -112,20 +145,8 @@ def _iter_all_paragraphs(doc: Document):
                 for para in cell.paragraphs:
                     yield para
     for section in doc.sections:
-        for para in section.header.paragraphs:
-            yield para
-        for table in section.header.tables:
-            for row in table.rows:
-                for cell in row.cells:
-                    for para in cell.paragraphs:
-                        yield para
-        for para in section.footer.paragraphs:
-            yield para
-        for table in section.footer.tables:
-            for row in table.rows:
-                for cell in row.cells:
-                    for para in cell.paragraphs:
-                        yield para
+        for part in _existing_header_footer_parts(section):
+            yield from _iter_part_paragraphs(part)
 def set_report_qsf_label(doc: Document, label: str = REPORT_QSF_LABEL) -> None:
     """Normalize QSF/QSP header text on customer final reports."""
     for para in _iter_all_paragraphs(doc):

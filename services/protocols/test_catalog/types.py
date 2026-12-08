@@ -162,6 +162,38 @@ MOISTURE_CTX_KEY: dict[str, str] = {
     "added_sugar": "moisture",
     "total_sugar": "moisture",
 }
+# Sucrose is (invert − reducing) × 0.95, and both sugars are dry-basis.
+SUCROSE_SUPPORTING_KEYS: tuple[str, ...] = (
+    "moisture",
+    "invert_sugar",
+    "reducing_sugar",
+)
+
+
+def supporting_test_keys(requested: list[str] | set[str]) -> list[str]:
+    """Working tests a sucrose request needs, excluding ones already requested."""
+    keys = set(requested or [])
+    if "sucrose" not in keys:
+        return []
+    return [key for key in SUCROSE_SUPPORTING_KEYS if key not in keys]
+
+
+def work_test_keys(
+    requested: list[str],
+    catalog_order: list[str] | None = None,
+) -> list[str]:
+    """Requested tests plus sucrose's working tests, in catalog order when given."""
+    requested = list(requested or [])
+    extras = supporting_test_keys(requested)
+    if not extras:
+        return requested
+    combined = list(requested) + extras
+    if not catalog_order:
+        return combined
+    seen = set(combined)
+    ordered = [key for key in catalog_order if key in seen]
+    ordered.extend(key for key in combined if key not in ordered)
+    return ordered
 def is_dry_basis_test(test_key: str) -> bool:
     return test_key in DRY_BASIS_TEST_KEYS
 def moisture_ctx_key_for(test_key: str) -> Optional[str]:

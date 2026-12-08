@@ -42,6 +42,7 @@ from ui.sample_categories_panel import render_sample_categories_panel  # noqa: E
 from ui.db_browser_panel import render_db_browser_panel  # noqa: E402
 from ui.report_settings_panel import render_report_settings_panel  # noqa: E402
 from ui.pending_tests_panel import render_pending_tests_panel  # noqa: E402
+from ui.test_specifications_panel import render_test_specifications_panel  # noqa: E402
 from ui.components import (  # noqa: E402
     inject_styles,
     render_db_status,
@@ -253,6 +254,8 @@ def main() -> None:
         anchor="admin-test-catalog",
     )
     render_catalog_specs_panel(actor)
+    st.divider()
+    render_test_specifications_panel()
 
     # ----- Sample categories (e.g. Pharma) -----
     st.divider()

@@ -6,17 +6,15 @@ from services.test_parameters import (
 )
 
 
-def test_parameter_is_printed_in_front_of_the_test():
+def test_parameter_is_not_added_onto_the_test_name():
     assert (
         format_test_with_parameter("Protein", "Crude protein", "IS 7219")
-        == "Crude protein — Protein — IS 7219"
+        == "Protein — IS 7219"
     )
 
 
-def test_parameter_without_a_method_still_leads_the_test_name():
-    assert format_test_with_parameter("Protein", "Crude protein", "") == (
-        "Crude protein — Protein"
-    )
+def test_parameter_without_a_method_leaves_the_test_name():
+    assert format_test_with_parameter("Protein", "Crude protein", "") == "Protein"
 
 
 def test_blank_parameter_leaves_the_method_line_unchanged():

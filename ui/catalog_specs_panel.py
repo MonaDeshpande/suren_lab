@@ -41,6 +41,7 @@ def _render_word_layout_upload(test_key: str, test_name: str) -> None:
         "Upload only this test's observation block, not the laboratory header or signature footer. "
         "Put placeholders in the cells that should change: {{W}}, {{RESULT}}, {{UNIT}}, {{NITROGEN}}, "
         "{{WORKED}}, or any input key such as {{BR_BLANK}}. "
+        "Yellow highlighted example text is replaced with the saved readings and the calculation. "
         "Uploading again for this test replaces the previous file."
     )
     current = inbuilt_layout_filename(test_key)

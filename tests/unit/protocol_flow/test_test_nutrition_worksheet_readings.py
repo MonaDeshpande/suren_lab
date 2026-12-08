@@ -1,10 +1,22 @@
 """Tests for TestNutritionWorksheetReadings (part 1)."""
 
+import pytest
+
 import tests.unit.protocol_flow.helpers as _helpers
 from tests.unit.protocol_flow.helpers import *  # noqa: F403
 globals().update(
     {k: getattr(_helpers, k) for k in dir(_helpers) if not k.startswith('__')}
 )
+
+
+@pytest.fixture(autouse=True)
+def _ignore_ambient_formula_layouts(monkeypatch):
+    """Template worked lines, not Word blocks an admin uploaded in this database."""
+    monkeypatch.setattr(
+        "services.formula_layouts.layouts_for_results",
+        lambda by_key: {},
+    )
+
 
 class TestNutritionWorksheetReadings:
     """Basic Nutrition observation tables: readings + worked = answer, format-safe."""
@@ -416,21 +428,10 @@ class TestNutritionWorksheetReadings:
         ]
         out = fill_protocol_docx_bytes(sample, _header(), results)
         doc = Document(io.BytesIO(out))
-        table = _worksheet_table_with_text(doc, "Fehling solution")
-        assert table is not None
-        assert "1.0201" in _cell_text(table.rows[1].cells[2])
-        assert "23.5" in _cell_text(table.rows[3].cells[2])
-        assert "22.5" in _cell_text(table.rows[5].cells[2])
-        formula_cell = table.rows[6].cells[0]
-        formula_text = _cell_text(formula_cell)
-        assert "Concentration of sugar" in formula_text
-        assert "65.08" in formula_text
-        assert "0.95" in formula_text
-        assert "91.96" in formula_text
-        assert "Total Invert sugar" in formula_text
-        assert "Total reducing sugar" in formula_text
-        invert_count = formula_text.lower().count("total invert sugar")
-        assert invert_count <= 2, f"sugar formulas duplicated ({invert_count}×)"
+        assert _worksheet_table_with_text(doc, "Fehling solution") is None
+        assert "fehling" not in _full_document_text(doc).lower()
+        assert _summary_result_by_name(doc, "Added Sugar") == "65.08"
+        assert _summary_result_by_name(doc, "Total Sugar") == "91.96"
 
     def test_nutrition_protocol_layout_borders_and_section_numbers(self):
         sample = _sample(

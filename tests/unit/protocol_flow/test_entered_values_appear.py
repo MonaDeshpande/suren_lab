@@ -70,3 +70,36 @@ class TestEnteredValuesAppear:
         assert ash is not None
         body = "\n".join(_cell_text(cell) for row in ash.rows for cell in row.cells)
         assert "12.34" in body
+
+    def test_sulphated_ash_readings_stay_on_sulphated_worksheet(self):
+        """Do not write sulphated ash onto the Total Ash crucible table."""
+        sample = _sample(tests_json=json.dumps(["moisture", "sulphated_ash"]))
+        results = [
+            TestResultRow(
+                test_key="moisture",
+                test_name="Moisture",
+                method=TEST_CATALOG["moisture"].method,
+                unit="%",
+                inputs={"empty_dish": 68.7246, "w1": 73.7923, "w": 5.0671, "w2": 73.6292},
+                result_value="3.22",
+                result_numeric=3.22,
+            ),
+            TestResultRow(
+                test_key="sulphated_ash",
+                test_name="Sulphated ash on dry basis",
+                method=TEST_CATALOG["sulphated_ash"].method,
+                unit="%",
+                inputs={"w1": 43.0958, "w": 5.0854, "w2": 45.114},
+                result_value="41.01",
+                result_numeric=41.01,
+            ),
+        ]
+        out = fill_protocol_docx_bytes(sample, _header(), results)
+        doc = Document(io.BytesIO(out))
+        table = _worksheet_table_with_text(doc, "Sulphated Ash")
+        assert table is not None
+        body = "\n".join(_cell_text(cell) for row in table.rows for cell in row.cells)
+        assert "43.0958" in body
+        assert "5.0854" in body
+        assert "45.114" in body
+        assert "41.01" in body

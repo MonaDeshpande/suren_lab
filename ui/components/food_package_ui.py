@@ -69,6 +69,31 @@ def _food_package_type_key_for_row(sample_name: str, sr_no: int, category: str) 
     """Unused for test resolution; product memory uses newest active package per name."""
     _ = (sample_name, sr_no, category)
     return ""
+def _package_id_for_applied_row(sr_no: int) -> int | None:
+    """Package already applied to this row, from the row pin or the Apply list."""
+    row_pin = st.session_state.get(f"intake_row_package_id_{sr_no}")
+    if row_pin:
+        try:
+            return int(row_pin)
+        except (TypeError, ValueError):
+            pass
+    stack = list(st.session_state.get(INTAKE_PACKAGE_APPLY_STACK_KEY, []) or [])
+    index = sr_no - 1
+    if 0 <= index < len(stack):
+        try:
+            return int(stack[index])
+        except (TypeError, ValueError):
+            return None
+    if sr_no == 1:
+        pinned = st.session_state.get("intake_pinned_package_id")
+        if pinned:
+            try:
+                return int(pinned)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
 def _food_resolved_for_row(row: dict, category: str):
     """Resolved test package for a Food sample table row."""
     from services.test_packages import get_package, package_to_resolved
@@ -80,23 +105,12 @@ def _food_resolved_for_row(row: dict, category: str):
         sr_no = int(row.get("Sr. No") or 0)
     except (TypeError, ValueError):
         sr_no = 0
-    row_pin = st.session_state.get(f"intake_row_package_id_{sr_no}")
-    if row_pin:
-        pkg = get_package(int(row_pin))
-        if (
-            pkg
-            and pkg.sample_product_name.strip().lower()
-            == sample_name.strip().lower()
-        ):
-            return package_to_resolved(pkg)
-    pinned = st.session_state.get("intake_pinned_package_id")
-    if pinned and sr_no == 1:
-        pkg = get_package(int(pinned))
-        if (
-            pkg
-            and pkg.sample_product_name.strip().lower()
-            == sample_name.strip().lower()
-        ):
+    pkg_id = _package_id_for_applied_row(sr_no)
+    if pkg_id:
+        pkg = get_package(pkg_id)
+        # The table name is the report name. Tests stay on the package that was applied.
+        if pkg is not None and getattr(pkg, "is_active", True):
+            st.session_state[f"intake_row_package_id_{sr_no}"] = int(pkg.id)
             return package_to_resolved(pkg)
     ptype_key = _food_package_type_key_for_row(sample_name, sr_no, category)
     return _cached_resolve_package_for_product(sample_name, ptype_key, category)
@@ -187,12 +201,43 @@ def _render_food_sample_package_block(
 
     _ = parameters_label  # CTR Parameters label is chosen per-row above this block.
 
+    extra = f" + {custom_count} custom" if custom_count else ""
+    pkg_id = _package_id_for_applied_row(sr_no)
+    applied = get_package(int(pkg_id)) if pkg_id else None
+    if applied is not None and not getattr(applied, "is_active", True):
+        applied = None
+
+    if applied is not None:
+        pkg_name = (applied.sample_product_name or "").strip()
+        st.success(
+            f"**{sample_name}** — tests from package **{pkg_name}**{extra}"
+        )
+        if sample_name.strip().lower() != pkg_name.lower():
+            st.caption(
+                f"**{sample_name}** is the name printed on the report. "
+                f"Tests stay from the **{pkg_name}** package."
+            )
+        wl_keys = list(applied.test_keys_with_logo or [])
+        nwl_keys = list(applied.test_keys_without_logo or [])
+        if wl_keys or nwl_keys:
+            wl_names = ", ".join(get_test(k).name for k in wl_keys)
+            nwl_names = ", ".join(get_test(k).name for k in nwl_keys)
+            if wl_keys:
+                st.caption(f"With logo: {wl_names or '—'}")
+            if nwl_keys:
+                st.caption(f"Without logo: {nwl_names or '—'}")
+        resolved = _food_resolved_for_row(
+            {"Sr. No": sr_no, "Name of sample": sample_name},
+            filter_category,
+        )
+        _render_manage_package_button(sr_no, applied)
+        return resolved
+
     desc = describe_sample_package_for_product(
         sample_name,
         category=filter_category,
     )
     status = desc["status"]
-    extra = f" + {custom_count} custom" if custom_count else ""
 
     dup_ids = desc.get("duplicate_package_ids") or []
     if dup_ids:
@@ -293,26 +338,31 @@ def _render_food_sample_package_block(
     if manage_id:
         pkg = get_package(int(manage_id))
         if pkg is not None:
-            select_label = _package_panel_select_label(
-                pkg.id,
-                pkg.sample_product_name,
-                pkg.package_type_label,
-                pkg.current_version_no,
-                len(pkg.test_keys_with_logo),
-                len(pkg.test_keys_without_logo),
-            )
-            if st.button(
-                "Manage package in Sample registration",
-                key=f"pkg_manage_{sr_no}",
-            ):
-                persist_sample_editor_state()
-                st.session_state["reception_tab"] = RECEPTION_TAB_REGISTRATION
-                st.session_state["_reception_tab_last"] = RECEPTION_TAB_REGISTRATION
-                st.session_state["_reception_mode_last"] = RECEPTION_TAB_REGISTRATION
-                st.session_state["pkg_edit_select"] = select_label
-                st.rerun()
+            _render_manage_package_button(sr_no, pkg)
 
     return resolved
+
+
+def _render_manage_package_button(sr_no: int, pkg) -> None:
+    """Open Sample registration on this package."""
+    select_label = _package_panel_select_label(
+        pkg.id,
+        pkg.sample_product_name,
+        pkg.package_type_label,
+        pkg.current_version_no,
+        len(pkg.test_keys_with_logo),
+        len(pkg.test_keys_without_logo),
+    )
+    if st.button(
+        "Manage package in Sample registration",
+        key=f"pkg_manage_{sr_no}",
+    ):
+        persist_sample_editor_state()
+        st.session_state["reception_tab"] = RECEPTION_TAB_REGISTRATION
+        st.session_state["_reception_tab_last"] = RECEPTION_TAB_REGISTRATION
+        st.session_state["_reception_mode_last"] = RECEPTION_TAB_REGISTRATION
+        st.session_state["pkg_edit_select"] = select_label
+        st.rerun()
 def _intake_resolved_fingerprint(resolved) -> str:
     return (
         f"{getattr(resolved, 'sample_product_name', '')}|"
@@ -369,6 +419,13 @@ def _sync_intake_from_resolved(
         st.session_state[fp_key] = fp
         return
     elif st.session_state.get(fp_key) == fp:
+        return
+    previous = str(st.session_state.get(fp_key) or "")
+    parts = previous.split("|")
+    previous_id = parts[1] if len(parts) >= 3 else ""
+    new_id = str(getattr(resolved, "package_id", "") or "")
+    if previous_id and new_id and previous_id == new_id:
+        st.session_state[fp_key] = fp
         return
     st.session_state[fp_key] = fp
 

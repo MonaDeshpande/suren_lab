@@ -3,8 +3,9 @@ services/review_request_docx.py
 --------------------------------
 Fill reference/Review of Request_formatted.docx from a reception request.
 
-Yellow cells take sample data. Red cells (header placeholders and the test
-table's # column) are left blank. The department table has one data row per test.
+Yellow cells take sample data. Red header placeholders are left blank.
+The department table has one data row per test. The Remark column takes the
+optional remark reception typed for that sample and test, or stays blank.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from typing import Optional
 from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.shared import Pt
 from docx.table import Table, _Cell
 
 from services.ctr_verification import _ctr_display_name, _logo_list_keys_for_sample
@@ -118,8 +120,8 @@ def _catalog_method(test_key: str) -> str:
         return ""
 
 
-def review_test_rows(sample: SampleRow) -> list[tuple[str, str]]:
-    """Parameter and method for each test, in the same order as the CTR list."""
+def review_test_rows(sample: SampleRow) -> list[tuple[str, str, str]]:
+    """Test name, method, and optional remark for each test, in CTR order."""
     cat = normalize_category(sample.category)
     keys = [k for k in (sample.test_keys or []) if k]
     if not keys and cat == CATEGORY_FOOD:
@@ -131,8 +133,8 @@ def review_test_rows(sample: SampleRow) -> list[tuple[str, str]]:
         keys = [k for k in keys if k in allowed or k not in TEST_CATALOG]
 
     chosen = getattr(sample, "chosen_methods", None) or {}
-    parameters = getattr(sample, "chosen_parameters", None) or {}
-    rows: list[tuple[str, str]] = []
+    remarks = getattr(sample, "chosen_remarks", None) or {}
+    rows: list[tuple[str, str, str]] = []
     seen: set[str] = set()
     for key in keys:
         if key in seen:
@@ -141,9 +143,9 @@ def review_test_rows(sample: SampleRow) -> list[tuple[str, str]]:
         name = _ctr_display_name(key)
         if not name:
             continue
-        parameter = str(parameters.get(key) or "").strip() or name
         method = str(chosen.get(key) or "").strip() or _catalog_method(key)
-        rows.append((parameter, method))
+        remark = str(remarks.get(key) or "").strip()
+        rows.append((name, method, remark))
 
     named_seen: set[str] = set()
     for item in getattr(sample, "named_pending_tests", None) or []:
@@ -152,7 +154,8 @@ def review_test_rows(sample: SampleRow) -> list[tuple[str, str]]:
             continue
         named_seen.add(name.lower())
         method = str((item or {}).get("method") or "").strip()
-        rows.append((name, method))
+        remark = str((item or {}).get("remark") or "").strip()
+        rows.append((name, method, remark))
 
     if rows:
         return rows
@@ -160,7 +163,7 @@ def review_test_rows(sample: SampleRow) -> list[tuple[str, str]]:
         return []
     param = (sample.parameters or "").strip()
     if param:
-        return [(part.strip(), "") for part in param.split(",") if part.strip()]
+        return [(part.strip(), "", "") for part in param.split(",") if part.strip()]
     return []
 
 
@@ -169,6 +172,8 @@ def _sample_field_map(data: TestRequestData, sample: SampleRow) -> dict[str, str
     lab_code = (data.lab_code or sample.verify_lab_code or "").strip()
     sampling_by_lab = details.get("sampling_by_lab")
     sampling_flag = sampling_by_lab if isinstance(sampling_by_lab, bool) else None
+    client_sampled = sampling_flag is False
+    dash = "--"
     return {
         "sample name": sample.sample_name or "",
         "lab code": lab_code,
@@ -183,10 +188,10 @@ def _sample_field_map(data: TestRequestData, sample: SampleRow) -> dict[str, str
         "date of manufacture": _fmt_date(sample.mfg_date),
         "best before": _fmt_date(sample.best_before),
         "appearance": sample.appearance or "",
-        "date sampling": _fmt_date(sample.sampling_date),
+        "date sampling": dash if client_sampled else _fmt_date(sample.sampling_date),
         "sampling done by laboratory": _yes_no_word(sampling_flag),
-        "location of sampling": sample.sampling_location or "",
-        "sampling method": sample.sampling_method or "",
+        "location of sampling": dash if client_sampled else (sample.sampling_location or ""),
+        "sampling method": dash if client_sampled else (sample.sampling_method or ""),
         "---": "",
     }
 
@@ -209,7 +214,7 @@ def _clear_red_header_placeholders(table: Table) -> None:
                 _set_cell_text(cell, "")
 
 
-def _fill_test_table(table: Table, rows: list[tuple[str, str]]) -> None:
+def _fill_test_table(table: Table, rows: list[tuple[str, str, str]]) -> None:
     header_idx = None
     for index, row in enumerate(table.rows):
         if _norm_label(row.cells[0].text) in {"sr no", "sr"}:
@@ -224,7 +229,7 @@ def _fill_test_table(table: Table, rows: list[tuple[str, str]]) -> None:
         ensure_table_rows(table, first_data_row=first, needed_data_rows=needed)
     elif needed < current:
         delete_table_rows_range(table, first + needed, len(table.rows))
-    for offset, (parameter, method) in enumerate(rows):
+    for offset, (parameter, method, remark) in enumerate(rows):
         cells = _unique_row_cells(table.rows[first + offset])
         _set_cell_text(cells[0], str(offset + 1))
         if len(cells) > 1:
@@ -232,7 +237,7 @@ def _fill_test_table(table: Table, rows: list[tuple[str, str]]) -> None:
         if len(cells) > 2:
             _set_cell_text(cells[2], method)
         if len(cells) > 3:
-            _set_cell_text(cells[3], "")
+            _set_cell_text(cells[3], remark)
 
 
 def _fill_checkboxes(table: Table, sample: SampleRow) -> None:
@@ -249,11 +254,24 @@ def _fill_checkboxes(table: Table, sample: SampleRow) -> None:
 
 
 def _set_review_title(doc: Document, sample_name: str) -> None:
-    title = f"REVIEW FOR {(sample_name or '').strip()}".strip()
+    """Keep the reference title run: bold, 13 pt, sample name in capitals."""
+    title = f"REVIEW FOR {(sample_name or '').strip().upper()}".strip()
     for paragraph in doc.paragraphs:
-        if paragraph.text.strip().upper().startswith("REVIEW FOR"):
-            paragraph.text = title
-            return
+        if not paragraph.text.strip().upper().startswith("REVIEW FOR"):
+            continue
+        runs = paragraph.runs
+        if not runs:
+            paragraph.add_run(title)
+            runs = paragraph.runs
+        runs[0].text = title
+        for extra in runs[1:]:
+            extra.text = ""
+        run = runs[0]
+        if run.bold is not True:
+            run.bold = True
+        if run.font.size is None:
+            run.font.size = Pt(13)
+        return
 
 
 def _find_table(doc: Document, needle: str) -> Table:
@@ -279,23 +297,61 @@ def _fill_one(data: TestRequestData, sample: SampleRow) -> Document:
     return doc
 
 
-def _append_document(base: Document, extra: Document) -> None:
-    """Add a page break and the extra form's body onto the first document."""
-    body = base.element.body
+def _element_text(element) -> str:
+    return "".join((node.text or "") for node in element.iter(qn("w:t"))).strip()
+
+
+def _is_empty_paragraph(element) -> bool:
+    return element.tag == qn("w:p") and not _element_text(element)
+
+
+def _remove_trailing_empty_paragraphs(body) -> None:
+    """Drop blank lines after the last form so they cannot open the next page."""
     sect = body.find(qn("w:sectPr"))
-    break_p = OxmlElement("w:p")
-    run = OxmlElement("w:r")
-    br = OxmlElement("w:br")
-    br.set(qn("w:type"), "page")
-    run.append(br)
-    break_p.append(run)
+    element = sect.getprevious() if sect is not None else (body[-1] if len(body) else None)
+    while element is not None and _is_empty_paragraph(element):
+        previous = element.getprevious()
+        body.remove(element)
+        element = previous
+
+
+def _page_break_before_paragraph():
+    """Start the next form on a new page without a hard break or a blank line.
+
+    A hard break still advances a page when the previous form already ended
+    at the bottom of a page. pageBreakBefore does not. Zero spacing keeps
+    this paragraph from pushing the next form onto a further page.
+    """
+    paragraph = OxmlElement("w:p")
+    properties = OxmlElement("w:pPr")
+    properties.append(OxmlElement("w:pageBreakBefore"))
+    spacing = OxmlElement("w:spacing")
+    spacing.set(qn("w:before"), "0")
+    spacing.set(qn("w:after"), "0")
+    spacing.set(qn("w:line"), "20")
+    spacing.set(qn("w:lineRule"), "exact")
+    properties.append(spacing)
+    paragraph.append(properties)
+    return paragraph
+
+
+def _append_document(base: Document, extra: Document) -> None:
+    """Start the next sample's form on a new page and copy its body."""
+    body = base.element.body
+    _remove_trailing_empty_paragraphs(body)
+    sect = body.find(qn("w:sectPr"))
+    break_p = _page_break_before_paragraph()
     if sect is not None:
         sect.addprevious(break_p)
     else:
         body.append(break_p)
+    started = False
     for child in list(extra.element.body):
         if child.tag == qn("w:sectPr"):
             continue
+        if not started and _is_empty_paragraph(child):
+            continue
+        started = True
         cloned = deepcopy(child)
         if sect is not None:
             sect.addprevious(cloned)

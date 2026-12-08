@@ -96,7 +96,7 @@ def test_ctr_lists_saved_with_logo_tests_not_parameters_label(monkeypatch):
     assert "FSSAI" not in names
 
 
-def test_ctr_prints_parameter_in_front_of_the_test():
+def test_ctr_keeps_the_test_name_when_a_parameter_is_set():
     sample = SampleRow(
         sr_no=1,
         sample_name="Jaggery",
@@ -106,7 +106,7 @@ def test_ctr_prints_parameter_in_front_of_the_test():
         chosen_parameters={"moisture": "Moisture content"},
     )
     assert ctr_test_names_for_sample(sample) == [
-        "Moisture content — Moisture — IS 15279:2003",
+        "Moisture — IS 15279:2003",
         "Total ash on dry basis",
     ]
 

@@ -157,3 +157,71 @@ def test_unselected_crude_fiber_heading_and_box_are_removed():
     assert "6. Carbohydrate =" in text
     assert "10. Added Sugar:" in text
     assert "sugar stays" in text
+
+
+def test_unselected_carbohydrate_energy_removed_and_sugar_heading_kept():
+    doc = Document()
+    doc.add_paragraph("OBSERVATION TABLE :")
+    doc.add_paragraph("2. MOISTURE:")
+    doc.add_paragraph("6. Carbohydrate =")
+    doc.add_paragraph("– (Moisture + Ash + Fat + Protein)")
+    doc.add_paragraph("7. Energy =")
+    doc.add_paragraph("[(Protein + Carbohydrate) x 4] + [Fat x 9]")
+    doc.add_paragraph("Sugar:")
+    sugar = doc.add_table(rows=1, cols=2)
+    sugar.rows[0].cells[0].text = "Fehling solution"
+    sugar.rows[0].cells[1].text = "10 ml"
+
+    _prune_food_paragraph_sections(
+        doc, {"moisture", "invert_sugar", "reducing_sugar", "sucrose"}
+    )
+
+    blob = []
+    for child in doc.element.body:
+        if child.tag.endswith("p"):
+            blob.append(Paragraph(child, doc).text)
+        elif child.tag.endswith("tbl"):
+            blob.append(" ".join(node.text or "" for node in child.iter(qn("w:t"))))
+    text = "\n".join(blob)
+    assert "Carbohydrate" not in text
+    assert "Energy" not in text
+    assert "MOISTURE" in text
+    assert "Sugar:" in text
+    assert "Fehling solution" in text
+
+
+def test_formula_caption_stays_in_its_test_and_the_next_test_can_move():
+    from services.protocol_docx import _is_observation_section_title_line
+
+    caption = "Total Invert Sugar (On dry basis) % ="
+    assert not _is_observation_section_title_line(caption)
+    assert _is_observation_section_title_line("9. Reducing sugar:")
+    assert _is_observation_section_title_line("6. Carbohydrate =")
+
+    doc = Document()
+    doc.add_paragraph("OBSERVATION TABLE :")
+    doc.add_paragraph("8. Invert sugar:")
+    invert = doc.add_table(rows=1, cols=1)
+    invert.rows[0].cells[0].text = "invert reading"
+    doc.add_paragraph(caption)
+    doc.add_paragraph("0.075 × 250 × 100 / (1.0201 × 22.5) = 81.69")
+    doc.add_paragraph("9. Reducing sugar:")
+    reducing = doc.add_table(rows=1, cols=1)
+    reducing.rows[0].cells[0].text = "reducing reading"
+
+    _apply_observation_test_keep_together(doc)
+    _apply_blank_line_after_observation_tests(doc)
+
+    reducing_heading = next(
+        p for p in doc.paragraphs if (p.text or "").strip() == "9. Reducing sugar:"
+    )
+    assert _has_keep_next(reducing_heading)
+    assert not _has_page_break_before(reducing_heading)
+    assert reducing_heading._element.getnext() is reducing._tbl
+    worked = next(
+        p
+        for p in doc.paragraphs
+        if (p.text or "").startswith("0.075")
+    )
+    assert _blank_between(doc, worked._element, reducing_heading._element)
+    assert not _has_keep_next(Paragraph(worked._element.getnext(), doc))

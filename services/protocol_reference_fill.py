@@ -72,6 +72,31 @@ class _FillState:
     current: _BoundTest | None = None
     filled: int = 0
     unmatched: list[str] = field(default_factory=list)
+    worked_lines: list[str] = field(default_factory=list)
+
+
+_SKIP_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "for",
+        "from",
+        "g",
+        "gm",
+        "gms",
+        "gram",
+        "grams",
+        "in",
+        "mg",
+        "ml",
+        "of",
+        "on",
+        "the",
+        "to",
+    }
+)
+_RESULT_ONLY = re.compile(r"^=?\s*\d+(?:\.\d+)?(?:\s*%)?\s*$")
 
 
 def load_reference_docx(
@@ -118,6 +143,44 @@ def load_reference_docx(
         "Enter the path of the reference Word file, or choose the file. "
         r"Example: E:\reference_format.docx"
     )
+
+
+def fill_known_test_yellow(
+    doc: Document,
+    row: TestResultRow,
+    ctx: dict | None = None,
+    worked_lines: list[str] | None = None,
+) -> _FillState:
+    """Replace yellow example text in one uploaded test block."""
+    bound = _BoundTest(row=row, lab=_lab_test_for(row))
+    fields: dict[str, str] = {}
+    moisture = _moisture_text(row, ctx or {})
+    if moisture:
+        fields["Moisture %"] = moisture
+    state = _FillState(
+        bounds=[bound],
+        appearance="",
+        fields=fields,
+        current=bound,
+        worked_lines=list(worked_lines or []),
+    )
+    _walk_body(doc, state)
+    return state
+
+
+def _moisture_text(row: TestResultRow, ctx: dict) -> str:
+    raw = (row.inputs or {}).get("moisture_pct")
+    if raw is not None and str(raw).strip():
+        return str(raw).strip()
+    value = ctx.get("moisture")
+    if value is None:
+        return ""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value).strip()
+    text = f"{number:.4f}".rstrip("0").rstrip(".")
+    return text
 
 
 def fill_reference_protocol_bytes(
@@ -224,8 +287,13 @@ def _fill_table(table: Table, state: _FillState) -> None:
             nested.extend(cell.tables)
         label = " ".join(label_parts).strip()
         if yellow_cells:
-            for _cell, groups in yellow_cells:
-                _fill_groups(groups, label, state)
+            for cell, groups in yellow_cells:
+                cell_label = " ".join(
+                    part
+                    for part in (label, _cell_plain_text(cell))
+                    if part
+                ).strip()
+                _fill_groups(groups, cell_label or label, state)
         else:
             found = _find_test(label, state.bounds)
             if found is not None:
@@ -245,7 +313,12 @@ def _fill_paragraph(paragraph: Paragraph, state: _FillState, row_label: str) -> 
 
 
 def _fill_groups(groups: list[list], label: str, state: _FillState) -> None:
-    old = "".join((run.text or "") for group in groups for run in group)
+    for group in groups:
+        _fill_one_group(group, label, state)
+
+
+def _fill_one_group(group: list, label: str, state: _FillState) -> None:
+    old = "".join((run.text or "") for run in group)
     if not old.strip():
         return
     updated = _replacement_text(old, label, state)
@@ -253,15 +326,11 @@ def _fill_groups(groups: list[list], label: str, state: _FillState) -> None:
         if updated is None:
             state.unmatched.append(_unmatched_label(label, old))
         return
-    groups[0][0].text = updated
-    skip_first = True
-    for group in groups:
-        for run in group:
-            _clear_yellow_mark(run)
-            if skip_first:
-                skip_first = False
-                continue
-            run.text = ""
+    group[0].text = updated
+    for run in group:
+        _clear_yellow_mark(run)
+    for run in group[1:]:
+        run.text = ""
     state.filled += 1
 
 
@@ -288,13 +357,20 @@ def _replacement_text(old: str, label: str, state: _FillState) -> Optional[str]:
         if target is None:
             return None
         updated = _substitute_expression(label, old, target, state.appearance)
-        return updated
+        if updated is not None:
+            return updated
+        return _take_worked_line(state)
 
     if _is_appearance_label(label):
         value = state.appearance
         if not value:
             return None
         return _apply_value_keeping_unit(old, value)
+
+    if _moisture_only_label(label):
+        moisture = state.fields.get("Moisture %", "")
+        if moisture:
+            return _apply_value_keeping_unit(old, moisture)
 
     labeled = _match_labeled_value(label, state.fields)
     if labeled:
@@ -329,7 +405,35 @@ def _replacement_text(old: str, label: str, state: _FillState) -> Optional[str]:
         value = _result_text(state.current, state.appearance)
         if value:
             return _apply_value_keeping_unit(old, value)
+
+    if (
+        state.worked_lines
+        and _is_result_only(old)
+        and _looks_like_formula(label)
+    ):
+        return _take_worked_line(state)
     return None
+
+
+def _take_worked_line(state: _FillState) -> Optional[str]:
+    if not state.worked_lines:
+        return None
+    return state.worked_lines.pop(0)
+
+
+def _is_result_only(text: str) -> bool:
+    return _RESULT_ONLY.match((text or "").strip()) is not None
+
+
+def _moisture_only_label(label: str) -> bool:
+    words = _significant_words(label)
+    allowed = {"moisture", "percent", "percentage", "pct"}
+    return bool(words) and all(word in allowed for word in words)
+
+
+def _looks_like_formula(label: str) -> bool:
+    lower = (label or "").lower()
+    return any(token in lower for token in ("×", " x ", "/", "=", "−"))
 
 
 def _substitute_expression(
@@ -456,6 +560,9 @@ def _match_labeled_value(label: str, fields: dict[str, str]) -> str:
         needle = _norm(name)
         if len(needle) < 4 or not value:
             continue
+        if set(_significant_words(name)) <= {"moisture", "percent", "percentage", "pct"}:
+            if not _moisture_only_label(label):
+                continue
         if hay == needle or contains_phrase(hay, needle):
             if len(needle) > best_len:
                 best = value
@@ -498,7 +605,8 @@ def _match_input(bound: _BoundTest, label: str):
         contained = len(needle) >= 8 and (
             contains_phrase(hay, needle) or contains_phrase(needle, hay)
         )
-        if (same or contained) and len(needle) > best_len:
+        words = _label_words_match(hay, needle)
+        if (same or contained or words) and len(needle) > best_len:
             best = item
             best_len = len(needle)
     return best
@@ -530,6 +638,29 @@ def _norm(text: str) -> str:
     value = value.replace("µ", "u").replace("μ", "u")
     value = re.sub(r"[^a-z0-9]+", " ", value)
     return " ".join(value.split())
+
+
+def _significant_words(text: str) -> list[str]:
+    words = []
+    for word in _norm(text).split():
+        if len(word) <= 2 or word in _SKIP_WORDS:
+            continue
+        words.append(word)
+    return words
+
+
+def _label_words_match(hay: str, needle: str) -> bool:
+    """True when every meaningful word of the catalog label is in the row."""
+    needed = _significant_words(needle)
+    if len(needed) < 2:
+        return False
+    hay_words = set(_norm(hay).split())
+    return all(word in hay_words for word in needed)
+
+
+def _cell_plain_text(cell) -> str:
+    parts = [_non_yellow_text(paragraph) for paragraph in cell.paragraphs]
+    return " ".join(part.strip() for part in parts if part.strip())
 
 
 def contains_phrase(hay: str, needle: str) -> bool:

@@ -1,10 +1,22 @@
 """Food (FSSAI panel) protocol worksheet readings."""
 
+import pytest
+
 import tests.unit.protocol_flow.helpers as _helpers
 from tests.unit.protocol_flow.helpers import *  # noqa: F403
 globals().update(
     {k: getattr(_helpers, k) for k in dir(_helpers) if not k.startswith('__')}
 )
+
+
+@pytest.fixture(autouse=True)
+def _ignore_ambient_formula_layouts(monkeypatch):
+    """Template sugar table, not Word blocks uploaded for this database."""
+    monkeypatch.setattr(
+        "services.formula_layouts.layouts_for_results",
+        lambda by_key: {},
+    )
+
 
 class TestFoodProtocolWorksheetReadings:
     """Saved Moisture inputs and answer must appear in the observation table."""
@@ -220,25 +232,199 @@ class TestFoodProtocolWorksheetReadings:
         assert _summary_result_by_name(doc, "Invert Sugar") == "91.96"
         assert _summary_result_by_name(doc, "Reduced sugar") == "14.84"
         assert _summary_result_by_name(doc, "Sucrose") == "73.26"
-        sugar = _worksheet_table_with_text(doc, "Fehling solution")
-        assert sugar is not None
-        sugar_formula_row = sugar.rows[6]
-        cell_text = _cell_text(sugar_formula_row.cells[0])
-        assert "Total Invert sugar" in cell_text or "Concentration of sugar" in cell_text
-        assert "Wt. of sample taken in g X B.R." in cell_text
-        assert "91.96" in cell_text
-        assert "14.84" in cell_text
-        assert "73.26" in cell_text
-        assert "× 250" in cell_text
-        sugar_text = "\n".join(
-            _cell_text(cell)
-            for row in sugar.rows
-            for cell in row.cells
-        )
-        assert "1.5148" in sugar_text
+        assert _worksheet_table_with_text(doc, "Fehling solution") is None
         full_text = _full_document_text(doc)
+        assert "fehling" not in full_text.lower()
         assert "Analysed By" in full_text or "Analyzed By" in full_text
         assert "Technical Manager" in full_text
+
+    def test_appearance_text_is_in_method_column(self):
+        sample = _sample(tests_json=json.dumps(["appearance", "moisture"]))
+        results = [
+            TestResultRow(
+                test_key="appearance",
+                test_name="Appearance",
+                method="",
+                unit="",
+                inputs={},
+                result_value="Brown coloured gud khada",
+                result_numeric=None,
+            ),
+            TestResultRow(
+                test_key="moisture",
+                test_name="Moisture",
+                method=TEST_CATALOG["moisture"].method,
+                unit="%",
+                inputs={"empty_dish": 68.7246, "w1": 73.7923, "w": 5.0671, "w2": 73.6292},
+                result_value="3.22",
+                result_numeric=3.22,
+            ),
+        ]
+        out = fill_protocol_docx_bytes(sample, _header(), results)
+        doc = Document(io.BytesIO(out))
+        assert _summary_method_by_name(doc, "Appearance") == "Brown coloured gud khada"
+        assert _summary_result_by_name(doc, "Appearance") == ""
+
+    def test_worksheet_reading_values_are_right_aligned(self):
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+        sample = _sample(tests_json=json.dumps(["moisture"]))
+        results = [
+            TestResultRow(
+                test_key="moisture",
+                test_name="Moisture",
+                method=TEST_CATALOG["moisture"].method,
+                unit="%",
+                inputs={
+                    "empty_dish": 68.7246,
+                    "w1": 73.7923,
+                    "w": 5.0671,
+                    "w2": 73.6292,
+                    "recalc": {"w1": 73.8},
+                },
+                result_value="3.22",
+                result_numeric=3.22,
+            )
+        ]
+        out = fill_protocol_docx_bytes(sample, _header(), results)
+        doc = Document(io.BytesIO(out))
+        table = _worksheet_table_with_text(doc, "stainless steel dish")
+        assert table is not None
+        primary = table.rows[1].cells[1]
+        assert "68.7246" in _cell_text(primary)
+        assert primary.paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.RIGHT
+        formula = table.rows[7].cells[1]
+        assert formula.paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.RIGHT
+        recalc = table.rows[2].cells[2]
+        assert "73.8" in _cell_text(recalc)
+        assert recalc.paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.RIGHT
+
+    def test_skipped_test_and_unused_nutrition_sections_omitted(self):
+        sample = _sample(
+            tests_json=json.dumps(
+                ["moisture", "invert_sugar", "reducing_sugar", "sucrose", "sulphated_ash"]
+            )
+        )
+        results = [
+            TestResultRow(
+                test_key="moisture",
+                test_name="Moisture",
+                method=TEST_CATALOG["moisture"].method,
+                unit="%",
+                inputs={"skipped": True, "w1": 55.0, "w": 5.0, "w2": 54.5},
+                result_value="9.99",
+                result_numeric=9.99,
+            ),
+            TestResultRow(
+                test_key="invert_sugar",
+                test_name=TEST_CATALOG["invert_sugar"].name,
+                method=TEST_CATALOG["invert_sugar"].method,
+                unit="%",
+                inputs={
+                    "sample_wt": 1.0201,
+                    "fehling_invert": 10,
+                    "br_invert": 22.5,
+                    "sugar_conc": 0.227,
+                    "moisture_pct": 3.21,
+                },
+                result_value="91.96",
+                result_numeric=91.96,
+            ),
+            TestResultRow(
+                test_key="reducing_sugar",
+                test_name=TEST_CATALOG["reducing_sugar"].name,
+                method=TEST_CATALOG["reducing_sugar"].method,
+                unit="%",
+                inputs={
+                    "sample_wt": 1.5148,
+                    "fehling_reducing": 10,
+                    "br_reducing": 23.5,
+                    "sugar_conc": 0.21775,
+                    "moisture_pct": 3.21,
+                },
+                result_value="14.84",
+                result_numeric=14.84,
+            ),
+            TestResultRow(
+                test_key="sucrose",
+                test_name=TEST_CATALOG["sucrose"].name,
+                method=TEST_CATALOG["sucrose"].method,
+                unit="%",
+                inputs={},
+                result_value="73.26",
+                result_numeric=73.26,
+            ),
+            TestResultRow(
+                test_key="sulphated_ash",
+                test_name="Sulphated ash on dry basis",
+                method=TEST_CATALOG["sulphated_ash"].method,
+                unit="%",
+                inputs={"w1": 43.0958, "w": 5.0854, "w2": 45.114},
+                result_value="41.01",
+                result_numeric=41.01,
+            ),
+        ]
+        out = fill_protocol_docx_bytes(sample, _header(), results)
+        doc = Document(io.BytesIO(out))
+        full = _full_document_text(doc).lower()
+        assert _summary_result_by_name(doc, "Moisture") == ""
+        assert "9.99" not in full
+        assert _worksheet_table_with_text(doc, "stainless steel dish") is None
+        assert "carbohydrate" not in full
+        assert "energy =" not in full
+        assert _worksheet_table_with_text(doc, "Fehling solution") is None
+        assert "fehling" not in full
+
+    def test_sucrose_request_summary_lists_sucrose_only(self):
+        """Working sugars stay on the protocol; the result table shows sucrose."""
+        sample = _sample(tests_json=json.dumps(["sucrose"]))
+        results = [
+            TestResultRow(
+                test_key="moisture",
+                test_name="Moisture",
+                method=TEST_CATALOG["moisture"].method,
+                unit="%",
+                inputs={"empty_dish": 50.0, "w1": 55.0, "w": 5.0, "w2": 54.5},
+                result_value="10.0",
+                result_numeric=10.0,
+            ),
+            TestResultRow(
+                test_key="invert_sugar",
+                test_name=TEST_CATALOG["invert_sugar"].name,
+                method=TEST_CATALOG["invert_sugar"].method,
+                unit="%",
+                inputs={"sample_wt": 1, "br_invert": 20, "sugar_conc": 0.2},
+                result_value="91.96",
+                result_numeric=91.96,
+            ),
+            TestResultRow(
+                test_key="reducing_sugar",
+                test_name=TEST_CATALOG["reducing_sugar"].name,
+                method=TEST_CATALOG["reducing_sugar"].method,
+                unit="%",
+                inputs={"sample_wt": 1, "br_reducing": 20, "sugar_conc": 0.2},
+                result_value="14.84",
+                result_numeric=14.84,
+            ),
+            TestResultRow(
+                test_key="sucrose",
+                test_name=TEST_CATALOG["sucrose"].name,
+                method=TEST_CATALOG["sucrose"].method,
+                unit="%",
+                inputs={},
+                result_value="73.26",
+                result_numeric=73.26,
+            ),
+        ]
+        out = fill_protocol_docx_bytes(sample, _header(), results)
+        doc = Document(io.BytesIO(out))
+        assert _summary_result_by_name(doc, "Sucrose") == "73.26"
+        assert _summary_result_by_name(doc, "Invert Sugar") == ""
+        assert _summary_result_by_name(doc, "Reduced sugar") == ""
+        assert _summary_result_by_name(doc, "Moisture") == ""
+        assert _worksheet_table_with_text(doc, "stainless steel dish") is not None
+        assert _worksheet_table_with_text(doc, "Fehling solution") is None
+        assert sample.selected_test_keys() == ["sucrose"]
 
     def test_unsaved_selected_tests_listed(self):
         sample = _sample(tests_json=json.dumps(["moisture", "total_ash"]))

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pandas as pd
 import pytest
 
@@ -39,6 +41,24 @@ def _water_session() -> dict:
         "intake_customer_id": 4,
         "f_number_of_samples": 1,
     }
+
+
+def test_best_before_reloads_as_a_date_and_blank_date_is_empty():
+    restored: dict = {}
+    apply_intake_snapshot(
+        restored,
+        {
+            "sample_editor": [],
+            "fields": {
+                "f_best_before_1": "2027-12-01",
+                "f_mfg_date_1": "",
+                "f_lab_code": "SLS/26/1008",
+            },
+        },
+    )
+    assert restored["f_best_before_1"] == date(2027, 12, 1)
+    assert restored["f_mfg_date_1"] is None
+    assert restored["f_lab_code"] == "SLS/26/1008"
 
 
 def test_water_row_draft_reloads_name_category_and_parameter():
@@ -82,14 +102,21 @@ def test_empty_session_does_not_overwrite_stored_draft(monkeypatch):
 def test_apply_button_key_is_not_saved_or_restored():
     session = _water_session()
     session["intake_apply_package"] = True
+    session["intake_remove_test_1_with_logo_appearance"] = True
+    session["intake_method_1_moisture"] = "IS 15279"
     snapshot = intake_snapshot_from_session(session)
     assert "intake_apply_package" not in snapshot["fields"]
+    assert "intake_remove_test_1_with_logo_appearance" not in snapshot["fields"]
+    assert snapshot["fields"]["intake_method_1_moisture"] == "IS 15279"
 
     snapshot["fields"]["intake_apply_package"] = True
+    snapshot["fields"]["intake_remove_test_1_with_logo_appearance"] = True
     restored: dict = {}
     apply_intake_snapshot(restored, snapshot)
     assert "intake_apply_package" not in restored
+    assert "intake_remove_test_1_with_logo_appearance" not in restored
     assert restored["f_lab_code"] == "SLS/26/1008"
+    assert restored["intake_method_1_moisture"] == "IS 15279"
 
 
 class _UnboundWidgetSession(dict):

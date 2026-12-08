@@ -41,8 +41,10 @@ def render_test_parameter_rows(sr_no: int, test_keys: list[str]) -> None:
     st.markdown("**Parameter for each test**")
     st.caption(
         "The default name is filled in when this test is selected. "
-        "Pick another saved name, or type the complete name for this sample. "
-        "That name is printed in front of the test on the CTR."
+        "Pick another saved name, or type the parameter for this sample. "
+        "Review of Request prints the test name in the Parameters column "
+        "and the method in Methods. "
+        "The test name on the CTR stays the test name."
     )
     for test_key in keys:
         label = _test_label(test_key)
@@ -72,7 +74,7 @@ def render_test_parameter_rows(sr_no: int, test_keys: list[str]) -> None:
                 st.session_state[text_key] = picked
             st.session_state[last_key] = picked
             st.text_input(
-                f"Complete name for {label}",
+                f"Parameter for {label}",
                 key=text_key,
-                placeholder=f"Complete name for {label}",
+                placeholder=f"Parameter for {label}",
             )

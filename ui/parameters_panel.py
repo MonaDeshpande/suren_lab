@@ -36,11 +36,32 @@ def _test_options() -> list[tuple[str, str]]:
     return options
 
 
+def _add_parameter_from_form() -> None:
+    """Save the new name before the text box is created again."""
+    test_key = str(st.session_state.get("_param_tab_test_key", "") or "")
+    try:
+        add_parameter(
+            test_key,
+            str(st.session_state.get("param_tab_new", "") or ""),
+            make_default=bool(st.session_state.get("param_tab_new_default", False)),
+        )
+    except ValueError as exc:
+        st.session_state["_param_tab_error"] = str(exc)
+        return
+    st.session_state["_param_tab_error"] = ""
+    st.session_state["_param_tab_clear"] = True
+
+
 def render_parameters_panel() -> None:
     """Add, edit, and choose the default parameter for a catalog test."""
+    if st.session_state.pop("_param_tab_clear", False):
+        st.session_state["param_tab_new"] = ""
+        st.session_state["param_tab_new_default"] = False
     render_section_title(
         "Parameters",
-        "Save the names that can be printed in front of a test. "
+        "Save a parameter name for a test. "
+        "Review of Request prints the test name in the Parameters column "
+        "and the method in Methods. It is not added onto the test name. "
         "One name is the default. A new sample starts with that name, "
         "and reception can change it for that sample only.",
     )
@@ -52,6 +73,7 @@ def render_parameters_panel() -> None:
     label_to_key = {label: key for key, label in options}
     choice = st.selectbox("Test", options=labels, key="param_tab_test")
     test_key = label_to_key[choice]
+    st.session_state["_param_tab_test_key"] = test_key
     saved = list_parameters(test_key)
     if not saved:
         st.caption("No parameters saved for this test yet.")
@@ -65,10 +87,10 @@ def render_parameters_panel() -> None:
             edit_key = f"param_tab_edit_{row.id}"
             st.session_state.setdefault(edit_key, row.parameter_text)
             st.text_input(
-                "Complete name",
+                "Parameter name",
                 key=edit_key,
                 label_visibility="collapsed",
-                placeholder="Complete name",
+                placeholder="Parameter name",
             )
             save_col, default_col, delete_col = st.columns(3)
             with save_col:
@@ -103,21 +125,21 @@ def render_parameters_panel() -> None:
                         st.rerun()
 
     st.divider()
-    new_text = st.text_input(
+    st.text_input(
         "New parameter",
         key="param_tab_new",
         placeholder="Parameter name for this test",
     )
-    make_default = st.checkbox(
+    st.checkbox(
         "Use this name as the default",
         key="param_tab_new_default",
     )
-    if st.button("Add parameter", type="primary", key="param_tab_add"):
-        try:
-            add_parameter(test_key, new_text, make_default=make_default)
-        except ValueError as exc:
-            st.error(str(exc))
-        else:
-            st.session_state["param_tab_new"] = ""
-            st.session_state["param_tab_new_default"] = False
-            st.rerun()
+    st.button(
+        "Add parameter",
+        type="primary",
+        key="param_tab_add",
+        on_click=_add_parameter_from_form,
+    )
+    add_error = str(st.session_state.get("_param_tab_error", "") or "")
+    if add_error:
+        st.error(add_error)

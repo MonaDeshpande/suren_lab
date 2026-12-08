@@ -133,6 +133,27 @@ def union_package_test_lists(
     return wl, nwl
 
 
+def _applied_package_product_name(sample: SampleRow) -> str:
+    """Product name of the package already chosen for this sample, if it is active."""
+    if getattr(sample, "package_cleared", False) or sample.package_id is None:
+        return ""
+    from services.test_packages import get_package
+
+    pkg = get_package(int(sample.package_id))
+    if pkg is None or not getattr(pkg, "is_active", True):
+        return ""
+    return (pkg.sample_product_name or "").strip()
+
+
+def _report_name_keeps_applied_package(sample: SampleRow) -> bool:
+    """True when the table name is a report label for the package already applied."""
+    pkg_name = _applied_package_product_name(sample)
+    sample_name = " ".join((sample.sample_name or "").strip().lower().split())
+    if not pkg_name or not sample_name:
+        return False
+    return sample_name != " ".join(pkg_name.lower().split())
+
+
 def _sync_food_product_memory_defaults(
     samples: list[SampleRow],
     actor,
@@ -140,6 +161,8 @@ def _sync_food_product_memory_defaults(
     """Remember tests added at reception without dropping package tests."""
     for sample in samples:
         if normalize_category(sample.category) != CATEGORY_FOOD:
+            continue
+        if _report_name_keeps_applied_package(sample):
             continue
         name = (sample.sample_name or "").strip()
         if not name:
@@ -201,7 +224,7 @@ def _resolve_sample_tests(
             pkg_id = None
             pkg_ver = None
             pkg_type = None
-        else:
+        elif not _report_name_keeps_applied_package(sample):
             product_name = (sample.sample_name or "").strip()
             if product_name:
                 memory = resolve_package_for_product(product_name, category=cat)

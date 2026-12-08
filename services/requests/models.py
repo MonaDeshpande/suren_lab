@@ -127,6 +127,8 @@ class SampleRow:
     chosen_methods: dict[str, str] = field(default_factory=dict)
     # Parameter name printed in front of each test on this sample (blank allowed).
     chosen_parameters: dict[str, str] = field(default_factory=dict)
+    # Optional remark for this sample and test only. Not a product default.
+    chosen_remarks: dict[str, str] = field(default_factory=dict)
     # Named tests not in the built-in or customized catalog yet.
     named_pending_tests: list[dict] = field(default_factory=list)
 

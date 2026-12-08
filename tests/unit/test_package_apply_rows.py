@@ -103,6 +103,63 @@ def _loader(*packages: SimpleNamespace):
     return load
 
 
+def test_sync_keeps_renamed_sample_and_rebinds_package():
+    from unittest.mock import patch
+
+    from ui.components import (
+        INTAKE_PACKAGE_APPLY_STACK_KEY,
+        _SAMPLE_EDITOR_LIVE_KEY,
+        sync_sample_table_from_apply_stack,
+    )
+
+    live = _normalize_ctr_df(
+        pd.DataFrame(
+            [
+                {
+                    "Sr. No": 1,
+                    "Category": "Food",
+                    "Name of sample": "Jaggery Black",
+                    "Code/batch no.": "121",
+                    "Sample qty.": "250 gm",
+                    "Parameters": "FSSAI",
+                    "_category_other": "",
+                    "_sample_id": None,
+                    "_status": "pending",
+                }
+            ]
+        )
+    )
+    state = {
+        INTAKE_PACKAGE_APPLY_STACK_KEY: [10],
+        _SAMPLE_EDITOR_LIVE_KEY: live,
+        "intake_wl_keys_1": ["moisture", "total_ash"],
+    }
+    with patch("ui.components.st") as mock_st:
+        mock_st.session_state = state
+        sync_sample_table_from_apply_stack()
+    assert state["intake_row_package_id_1"] == 10
+    assert state[_SAMPLE_EDITOR_LIVE_KEY].iloc[0]["Name of sample"] == "Jaggery Black"
+    assert state["intake_wl_keys_1"] == ["moisture", "total_ash"]
+
+
+def test_rebuild_stack_keeps_renamed_sample_name():
+    j = _pkg("Jaggery", package_type="fssai")
+    j.id = 10
+    preserved = [
+        {
+            "Name of sample": "Jaggery Black",
+            "Code/batch no.": "121",
+            "Sample qty.": "250 gm",
+        }
+    ]
+    df = rebuild_sample_df_from_apply_stack(
+        [10], preserved, get_package_fn=_loader(j)
+    )
+    assert df.iloc[0]["Name of sample"] == "Jaggery Black"
+    assert df.iloc[0]["Code/batch no."] == "121"
+    assert df.iloc[0]["Sample qty."] == "250 gm"
+
+
 def test_rebuild_stack_one_product():
     j = _pkg("Jaggery", package_type="fssai")
     j.id = 10

@@ -32,24 +32,26 @@ from ui.report_preview import (
     fingerprint_payload,
     render_document_preview,
     render_stored_document_preview,
-    require_matching_preview,
 )
 from services.samples import REPORT_FORMAT_WITH_LOGO, report_format_label
 from services.test_packages import describe_sample_package, get_package, package_status_label
 from ui.components import require_edit_reason, render_section_title
 
 
-CTR_PREVIEW_FP_KEY = "ctr_preview_fingerprint"
 REVIEW_PREVIEW_FP_KEY = "review_request_preview_fingerprint"
 
 
-def _ctr_fingerprint(data: TestRequestData) -> str:
+def form_fingerprint(data: TestRequestData) -> str:
+    """Identity of the form that was previewed, including who it is assigned to."""
     samples = [
         {
             "sr": s.sr_no,
             "name": s.sample_name,
             "code": s.sample_code,
-            "tests": s.test_keys,
+            "tests": list(s.test_keys or []),
+            "analyst_id": s.assigned_analyst_id,
+            "micro_analyst_id": s.assigned_micro_analyst_id,
+            "protocol_no": (s.protocol_no or "").strip(),
         }
         for s in data.samples
         if not s.is_empty()
@@ -64,6 +66,25 @@ def _ctr_fingerprint(data: TestRequestData) -> str:
     )
 
 
+def save_preview_is_current(stored_review: str | None, current: str) -> bool:
+    """True when the Review of Request preview matches this form."""
+    if not current:
+        return False
+    return current == stored_review
+
+
+def require_save_preview(data: TestRequestData) -> bool:
+    """Block save until the current form was previewed as a Review of Request."""
+    current = form_fingerprint(data)
+    if save_preview_is_current(st.session_state.get(REVIEW_PREVIEW_FP_KEY), current):
+        return True
+    st.warning(
+        "Preview the Review of Request first. "
+        "If you changed the form or the analyst, preview again."
+    )
+    return False
+
+
 def _review_download_buttons(
     *,
     docx_bytes: bytes | None,
@@ -73,80 +94,27 @@ def _review_download_buttons(
     pdf_error: str | None,
     key_prefix: str,
 ) -> None:
-    word_col, pdf_col = st.columns(2)
-    with word_col:
-        if docx_bytes:
-            st.download_button(
-                "Download Review of Request (Word)",
-                data=docx_bytes,
-                file_name=docx_name or "ReviewOfRequest.docx",
-                mime=(
-                    "application/vnd.openxmlformats-officedocument."
-                    "wordprocessingml.document"
-                ),
-                key=f"{key_prefix}_docx",
-                use_container_width=True,
-            )
-    with pdf_col:
-        if pdf_bytes:
-            st.download_button(
-                "Download Review of Request (PDF)",
-                data=pdf_bytes,
-                file_name=pdf_name or "ReviewOfRequest.pdf",
-                mime="application/pdf",
-                key=f"{key_prefix}_pdf",
-                use_container_width=True,
-                type="primary",
-            )
-        elif pdf_error:
-            st.warning(f"PDF not available: {format_word_conversion_error(pdf_error)}")
+    from ui.report_preview import _render_preview_downloads
 
-
-def _store_review_preview(
-    docx_bytes: bytes | None,
-    pdf_bytes: bytes | None,
-    docx_name: str,
-    pdf_name: str,
-    pdf_error: str | None,
-) -> None:
-    st.session_state[f"{REVIEW_PREVIEW_FP_KEY}_docx"] = docx_bytes
-    st.session_state[f"{REVIEW_PREVIEW_FP_KEY}_pdf"] = pdf_bytes
-    st.session_state[f"{REVIEW_PREVIEW_FP_KEY}_docx_name"] = docx_name
-    st.session_state[f"{REVIEW_PREVIEW_FP_KEY}_pdf_name"] = pdf_name
-    st.session_state[f"{REVIEW_PREVIEW_FP_KEY}_pdf_error"] = pdf_error
-
-
-def render_stored_review_request_preview() -> None:
-    """Redraw the last Review of Request preview after a rerun."""
-    docx_bytes = st.session_state.get(f"{REVIEW_PREVIEW_FP_KEY}_docx")
-    pdf_bytes = st.session_state.get(f"{REVIEW_PREVIEW_FP_KEY}_pdf")
-    if not docx_bytes and not pdf_bytes:
-        return
-    st.markdown("**Plan B: Review of Request**")
-    _review_download_buttons(
-        docx_bytes=docx_bytes,
-        docx_name=st.session_state.get(f"{REVIEW_PREVIEW_FP_KEY}_docx_name") or "",
+    _render_preview_downloads(
+        key_prefix,
         pdf_bytes=pdf_bytes,
-        pdf_name=st.session_state.get(f"{REVIEW_PREVIEW_FP_KEY}_pdf_name") or "",
-        pdf_error=st.session_state.get(f"{REVIEW_PREVIEW_FP_KEY}_pdf_error"),
-        key_prefix="dl_preview_review",
+        pdf_name=pdf_name or "ReviewOfRequest.pdf",
+        docx_bytes=docx_bytes,
+        docx_name=docx_name or "ReviewOfRequest.docx",
     )
-    if pdf_bytes:
-        from ui.report_preview import _render_pdf_iframe
-
-        _render_pdf_iframe(
-            pdf_bytes,
-            st.session_state.get(f"{REVIEW_PREVIEW_FP_KEY}_pdf_name") or "",
-        )
+    if pdf_error and not pdf_bytes:
+        st.warning(f"PDF not available: {format_word_conversion_error(pdf_error)}")
 
 
 def render_ctr_form_previews() -> None:
-    """Show the last CTR preview and the last Review of Request preview."""
-    render_stored_document_preview(CTR_PREVIEW_FP_KEY)
-    render_stored_review_request_preview()
+    """Redraw the last Review of Request preview after a rerun."""
+    render_stored_document_preview(REVIEW_PREVIEW_FP_KEY)
 
 
-def _build_review_request_preview(data: TestRequestData) -> None:
+def render_ctr_preview_only(data: TestRequestData, actor) -> None:
+    """Show the Review of Request on screen, with Word and PDF downloads. Does not save."""
+    _ = actor
     try:
         with st.spinner("Building Review of Request preview…"):
             docx_bytes, pdf_bytes, docx_name, pdf_name, pdf_error = (
@@ -154,42 +122,23 @@ def _build_review_request_preview(data: TestRequestData) -> None:
             )
     except Exception as exc:  # noqa: BLE001
         st.error(f"Review of Request preview failed: {exc}")
-        _store_review_preview(None, None, "", "", None)
         return
     if pdf_error:
         st.warning(format_word_conversion_error(pdf_error))
-    _store_review_preview(docx_bytes, pdf_bytes, docx_name, pdf_name, pdf_error)
-    render_stored_review_request_preview()
-
-
-def render_ctr_preview_only(data: TestRequestData, actor) -> None:
-    """Build CTR bytes for preview without saving or audit."""
-    gen_by = document_actor_display_name(actor)
-    gen_at = format_stamp_datetime(now_lab())
-    try:
-        with st.spinner("Building CTR preview…"):
-            docx_bytes, pdf_bytes, docx_name, pdf_name, pdf_error = generate_ctr_documents(
-                data,
-                generated_by=gen_by,
-                generated_at=gen_at,
-            )
-    except Exception as exc:  # noqa: BLE001
-        st.error(str(exc))
-        return
-    if pdf_error:
-        st.warning(format_word_conversion_error(pdf_error))
-    fp = _ctr_fingerprint(data)
-    st.markdown("**Plan A: Customer Test Request**")
+    st.markdown("**Review of Request**")
     render_document_preview(
         pdf_bytes=pdf_bytes,
-        pdf_name=pdf_name or "CTR-preview.pdf",
+        pdf_name=pdf_name or "ReviewOfRequest.pdf",
         docx_bytes=docx_bytes,
-        docx_name=docx_name or "CTR-preview.docx",
-        session_fp_key=CTR_PREVIEW_FP_KEY,
-        current_fingerprint=fp,
+        docx_name=docx_name or "ReviewOfRequest.docx",
+        session_fp_key=REVIEW_PREVIEW_FP_KEY,
+        current_fingerprint=form_fingerprint(data),
     )
-    _build_review_request_preview(data)
-    st.success("Preview ready. Save & generate when this matches what you expect.")
+    st.success(
+        "Preview ready. Download Word or PDF above. "
+        "Save & generate when this matches the form. "
+        "The analyst queue updates only after the request is saved."
+    )
 
 
 def schedule_reception_edit_request(saved: TestRequestData) -> None:
@@ -270,8 +219,8 @@ def render_ctr_downloads(saved, actor, gen_by: str, gen_at: str) -> None:
         + "."
     )
     st.caption(
-        "Plan A is the Customer Test Request. Plan B is the Review of Request. "
-        "Download either form as PDF or Word."
+        "The Customer Test Request and the Review of Request are both ready. "
+        "Download either form as Word or PDF."
     )
 
     if saved.samples:
@@ -386,7 +335,7 @@ def render_ctr_downloads(saved, actor, gen_by: str, gen_at: str) -> None:
     except Exception as exc:  # noqa: BLE001
         st.error(f"Review of Request failed: {exc}")
     else:
-        st.markdown("**Plan B: Review of Request**")
+        st.markdown("**Review of Request**")
         _review_download_buttons(
             docx_bytes=review_docx,
             docx_name=review_docx_name,
@@ -437,7 +386,7 @@ def submit_new_intake_request(
         if not require_edit_reason(edit_reason):
             return False
 
-    if not require_matching_preview(CTR_PREVIEW_FP_KEY, _ctr_fingerprint(data)):
+    if not require_save_preview(data):
         return False
 
     gen_by = document_actor_display_name(actor)

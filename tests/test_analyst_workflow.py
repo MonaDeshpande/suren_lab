@@ -528,8 +528,8 @@ def test_water_protocol_parameters_and_micro_final_page(
         custom_ecoli_proc = "Custom E.coli membrane filter procedure for QA validation."
         inputs = dict(water_analyst_inputs())
         inputs["water_e_coli"] = {
+            **inputs["water_e_coli"],
             "procedure": custom_ecoli_proc,
-            "result_obs": "absent",
         }
         for test_key in water_test_input_order():
             if test_key in inputs:

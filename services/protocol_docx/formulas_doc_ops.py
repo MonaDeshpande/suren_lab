@@ -762,6 +762,17 @@ def _insert_end_signature_table(doc: Document, after_el, rows: list[tuple[str, s
         _set_row_cant_split(row)
         _fill_signature_cell(row.cells[0], left)
         _fill_signature_cell(row.cells[1], right)
+    signature_paras: list[Paragraph] = []
+    for row in table.rows:
+        for cell in row.cells[:2]:
+            for para in cell.paragraphs:
+                if (para.text or "").strip():
+                    signature_paras.append(para)
+    _keep_observation_block_together(signature_paras)
+    if table.rows:
+        for cell in table.rows[-1].cells:
+            for para in cell.paragraphs:
+                _clear_paragraph_keep_with_next(para)
     _nil_table_borders(table)
     width, indent = _canonical_food_protocol_outer_frame()
     _set_table_equal_column_widths(
@@ -770,6 +781,36 @@ def _insert_end_signature_table(doc: Document, after_el, rows: list[tuple[str, s
     _set_table_tbl_ind(table, indent)
     _make_table_inline(table)
     return table
+def _is_end_signature_table(table) -> bool:
+    """Body table whose first row is Analysed By | Checked By."""
+    if not table.rows or len(table.rows[0].cells) < 2:
+        return False
+    left = (table.rows[0].cells[0].text or "").strip().lower()
+    right = (table.rows[0].cells[1].text or "").strip().lower()
+    return (
+        left.startswith("analysed by") or left.startswith("analyzed by")
+    ) and right.startswith("checked by")
+
+
+def _remove_existing_end_signature_tables(doc: Document) -> None:
+    """Drop a previous end-signature table so a second call does not duplicate it."""
+    for table in list(doc.tables):
+        if not _is_end_signature_table(table):
+            continue
+        prev = table._tbl.getprevious()
+        if (
+            prev is not None
+            and prev.tag.endswith("p")
+            and not _paragraph_has_page_break(prev)
+        ):
+            para = Paragraph(prev, doc)
+            if not (para.text or "").strip():
+                parent = prev.getparent()
+                if parent is not None:
+                    parent.remove(prev)
+        _delete_table(table)
+
+
 def _apply_protocol_end_signatures(
     doc: Document,
     sample: SampleRecord,
@@ -782,6 +823,7 @@ def _apply_protocol_end_signatures(
     Left column is Analysed By; right column is Checked By, stacked on one edge.
     """
     _remove_body_signature_blocks(doc)
+    _remove_existing_end_signature_tables(doc)
 
     analyst = _protocol_issued_to(sample, header)
     date_str = _analysis_date_display(header)
@@ -814,6 +856,7 @@ def _apply_protocol_end_signatures(
 
     gap = _insert_blank_paragraph_after(doc, insert_after)
     _set_paragraph_single_line_spacing(gap, before=0, after=60)
+    _clear_paragraph_keep_with_next(gap)
     _insert_end_signature_table(doc, gap._element, rows)
 def _consolidate_to_single_section(doc: Document) -> None:
     """Merge multi-section documents (Jaggery) into one continuous section."""

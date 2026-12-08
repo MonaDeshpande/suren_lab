@@ -320,10 +320,13 @@ def _fill_results_table_template_first(
     by_key: dict[str, TestResultRow],
     opts: MicroReportFillOptions,
 ) -> None:
-    """Fill Result + reviewer Limits/Method; preserve all template rows and Sr/Name."""
+    """Fill Result + reviewer Limits/Method; drop rows the analyst skipped."""
+    from services.protocol_store import result_is_skipped
+
     if len(results_table.rows) < 3:
         return
 
+    to_drop = []
     for row_idx in range(2, len(results_table.rows)):
         row = results_table.rows[row_idx]
         if len(row.cells) < 5:
@@ -335,14 +338,22 @@ def _fill_results_table_template_first(
         if test_key is None:
             continue
 
+        saved = by_key.get(test_key)
+        if result_is_skipped(saved):
+            to_drop.append(row._tr)
+            continue
         if test_key in keys_to_keep:
-            set_cell_text(row.cells[2], _result_display(by_key.get(test_key)))
+            set_cell_text(row.cells[2], _result_display(saved))
         limits = opts.limits_by_test_key.get(test_key)
         if limits is not None and str(limits).strip():
             set_cell_text(row.cells[3], str(limits).strip())
         method = opts.method_by_test_key.get(test_key)
         if method is not None and str(method).strip():
             set_cell_text(row.cells[4], str(method).strip())
+    for tr in to_drop:
+        parent = tr.getparent()
+        if parent is not None:
+            parent.remove(tr)
 
 
 def fill_micro_test_report_docx_bytes(
@@ -394,9 +405,13 @@ def fill_micro_test_report_docx_bytes(
         )
         _fill_metadata_table(tables[1], sample, header, fill_opts)
 
+    from services.protocol_store import result_is_skipped
+
+    skipped_keys = {key for key, row in by_key.items() if result_is_skipped(row)}
     selected = set(sample.selected_test_keys()) if sample.tests_json else set(by_key)
+    selected -= skipped_keys
     if not selected:
-        selected = set(by_key.keys())
+        selected = set(by_key.keys()) - skipped_keys
     if test_key_filter is not None:
         selected &= test_key_filter
     keys = micro_report_keys_ordered(selected)

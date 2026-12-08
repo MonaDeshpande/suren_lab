@@ -107,8 +107,7 @@ def ctr_test_names_for_sample(sample: SampleRow) -> list[str]:
         # category filter does not list.
         keys = [k for k in keys if k in allowed or k not in TEST_CATALOG]
     chosen = getattr(sample, "chosen_methods", None) or {}
-    parameters = getattr(sample, "chosen_parameters", None) or {}
-    from services.test_parameters import format_test_with_parameter
+    from services.test_methods import format_test_with_method
 
     names: list[str] = []
     seen: set[str] = set()
@@ -118,13 +117,7 @@ def ctr_test_names_for_sample(sample: SampleRow) -> list[str]:
         seen.add(key)
         name = _ctr_display_name(key)
         if name:
-            names.append(
-                format_test_with_parameter(
-                    name,
-                    str(parameters.get(key) or ""),
-                    str(chosen.get(key) or ""),
-                )
-            )
+            names.append(format_test_with_method(name, str(chosen.get(key) or "")))
     names.extend(_ctr_named_lines(sample))
     if names:
         return names

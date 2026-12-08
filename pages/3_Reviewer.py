@@ -34,6 +34,7 @@ from services.protocol_store import (  # noqa: E402
     format_analysis_date_range,
     get_protocol_header,
     list_results,
+    result_is_skipped,
 )
 from services.protocols.test_catalog import (  # noqa: E402
     CATEGORY_MICRO,
@@ -97,6 +98,7 @@ from services.ulr import (  # noqa: E402
     lab_code_for_ulr,
 )
 from ui.auth import require_page_access  # noqa: E402
+from ui.test_specification_rows import render_food_specification_choices  # noqa: E402
 from ui.reviewer_state import (  # noqa: E402
     hydrate_reviewer_draft,
     get_specs_df,
@@ -410,8 +412,8 @@ def main() -> None:
             {
                 "Test": r.test_name,
                 "Method": r.method or "—",
-                "Result": r.result_value or "—",
-                "Unit": r.unit or "—",
+                "Result": "Not required" if result_is_skipped(r) else (r.result_value or "—"),
+                "Unit": "—" if result_is_skipped(r) else (r.unit or "—"),
             }
             for r in results
         ]
@@ -783,8 +785,9 @@ def main() -> None:
             st.markdown("**Test results and specifications**")
             st.caption(
                 "Results come from the analyst protocol and cannot be changed here. "
-                "Specification and Remark (the rules text) stay editable and print "
-                "on the report. Uncheck **Include on report** to omit a protocol test. "
+                "Choose one saved specification for each test below. "
+                "Remark (the rules text) stays editable and prints on the report. "
+                "Uncheck **Include on report** to omit a protocol test. "
                 "Moisture starts unchecked and still stays on the analyst protocol."
             )
             specs_df = _prepare_specs(code)
@@ -792,6 +795,11 @@ def main() -> None:
                 row.test_name: row.result or "" for row in preview.rows
             }
             specs_df = _specs_with_protocol_results(code, specs_df, food_by_key)
+            spec_snapshot = (
+                specs_df["Specification"].tolist()
+                if "Specification" in specs_df.columns
+                else None
+            )
             edited_specs = st.data_editor(
                 specs_df,
                 column_config={
@@ -799,17 +807,29 @@ def main() -> None:
                     "Sr": st.column_config.NumberColumn("Sr", disabled=True),
                     "Test": st.column_config.TextColumn("Test", disabled=True),
                     "Result": st.column_config.TextColumn("Result", disabled=True),
-                    "Specification": st.column_config.TextColumn("Specification"),
+                    "Specification": st.column_config.TextColumn(
+                        "Specification", disabled=True
+                    ),
                     "Method": st.column_config.TextColumn("Method of Analysis"),
                 },
-                disabled=disabled_result_columns(specs_df),
+                disabled=[
+                    *disabled_result_columns(specs_df),
+                    "Specification",
+                ],
                 use_container_width=True,
                 hide_index=True,
                 key=spec_editor_key(code, is_water=False),
             )
-            set_specs_df(
-                code, restore_protocol_results(edited_specs, food_by_key)
-            )
+            edited_specs = restore_protocol_results(edited_specs, food_by_key)
+            if (
+                spec_snapshot is not None
+                and "Specification" in edited_specs.columns
+                and len(edited_specs) == len(spec_snapshot)
+            ):
+                edited_specs = edited_specs.copy()
+                edited_specs["Specification"] = spec_snapshot
+            set_specs_df(code, edited_specs)
+            render_food_specification_choices(code)
 
     _sync_condition_of_sample(code)
     analyst_checked = default_checked_by_analysts(selected)

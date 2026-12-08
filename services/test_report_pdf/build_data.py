@@ -31,6 +31,10 @@ def build_test_report_data(
         _report_keys(sample, row_filter=row_filter),
         sample,
     )
+    from services.protocol_store import result_is_skipped
+
+    skipped = {row.test_key for row in results if result_is_skipped(row)}
+    chem_keys = [key for key in chem_keys if key not in skipped]
 
     if customer_name_address is not None:
         name_address = customer_name_address.strip()

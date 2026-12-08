@@ -145,10 +145,17 @@
                     )
                     for key in row_keys
                 },
+                chosen_remarks={
+                    key: str(
+                        st.session_state.get(f"intake_remark_{sr_no}_{key}", "") or ""
+                    )
+                    for key in row_keys
+                },
                 named_pending_tests=[
                     {
                         "name": str((item or {}).get("name") or "").strip(),
                         "method": str((item or {}).get("method") or "").strip(),
+                        "remark": str((item or {}).get("remark") or "").strip(),
                     }
                     for item in (
                         st.session_state.get(f"intake_named_tests_{sr_no}") or []

@@ -19,6 +19,11 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parents[1]
 CONTAINER = "sls_lab_db"
 DUMP_SUFFIX = ".dump"
+PGDMP_MAGIC = b"PGDMP"
+MIN_DUMP_BYTES = 100
+MAINTENANCE_DB = "postgres"
+_DB_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_MAX_DB_NAME = 63
 
 
 @dataclass(frozen=True)
@@ -55,12 +60,14 @@ def _run(
     *,
     check: bool = True,
     input_bytes: bytes | None = None,
+    cwd: Path | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
         cmd,
         input=input_bytes,
         capture_output=True,
         check=check,
+        cwd=str(cwd) if cwd is not None else None,
     )
 
 
@@ -101,7 +108,7 @@ def ensure_database_running(settings: DbSettings | None = None) -> tuple[bool, s
     if probe.returncode == 0:
         return True, "Database is ready."
 
-    up = _run(["docker", "compose", "up", "-d"], check=False)
+    up = _run(["docker", "compose", "up", "-d"], check=False, cwd=ROOT)
     if up.returncode != 0:
         err = (up.stderr or b"").decode("utf-8", errors="replace").strip()
         return False, err or "Could not start the database container."
@@ -167,6 +174,179 @@ def stop_streamlit_app(port: int = 8510) -> list[str]:
     return notes
 
 
+def _decode(data: bytes | None) -> str:
+    return (data or b"").decode("utf-8", errors="replace").strip()
+
+
+def _validated_db_name(name: str) -> str:
+    if not name or not _DB_NAME_RE.match(name) or len(name) > _MAX_DB_NAME:
+        raise RuntimeError(f"Unsupported database name: {name}")
+    return name
+
+
+def _quote_ident(name: str) -> str:
+    return '"' + _validated_db_name(name) + '"'
+
+
+def _restore_names(live: str) -> tuple[str, str]:
+    """Temporary names used while restoring. Both must fit in 63 characters."""
+    return (
+        _validated_db_name(f"{live}_restore_new"),
+        _validated_db_name(f"{live}_restore_prev"),
+    )
+
+
+def validate_custom_dump(path: Path) -> None:
+    """Reject a file that is not a PostgreSQL custom-format dump."""
+    with Path(path).open("rb") as handle:
+        header = handle.read(MIN_DUMP_BYTES)
+    if len(header) < MIN_DUMP_BYTES or not header.startswith(PGDMP_MAGIC):
+        raise RuntimeError(
+            "Backup file is not a valid PostgreSQL custom-format dump (PGDMP)."
+        )
+
+
+def _validate_dump_bytes(data: bytes) -> None:
+    if len(data) < MIN_DUMP_BYTES or not data.startswith(PGDMP_MAGIC):
+        raise RuntimeError(
+            "Backup file is not a valid PostgreSQL custom-format dump (PGDMP)."
+        )
+
+
+def _psql(
+    settings: DbSettings,
+    database: str,
+    sql: str,
+    *,
+    tuples_only: bool = False,
+) -> subprocess.CompletedProcess[bytes]:
+    _validated_db_name(database)
+    cmd = [
+        "docker",
+        "exec",
+        "-e",
+        f"PGPASSWORD={settings.password}",
+        CONTAINER,
+        "psql",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-U",
+        settings.user,
+        "-d",
+        database,
+    ]
+    if tuples_only:
+        cmd.append("-tA")
+    cmd.extend(["-c", sql])
+    return _run(cmd, check=False)
+
+
+def _psql_ok(settings: DbSettings, database: str, sql: str) -> str:
+    result = _psql(settings, database, sql)
+    if result.returncode != 0:
+        err = _decode(result.stderr) or _decode(result.stdout)
+        raise RuntimeError(err or "Database command failed.")
+    return _decode(result.stdout)
+
+
+def _database_exists(settings: DbSettings, name: str) -> bool:
+    _validated_db_name(name)
+    result = _psql(
+        settings,
+        MAINTENANCE_DB,
+        f"SELECT 1 FROM pg_database WHERE datname = '{name}'",
+        tuples_only=True,
+    )
+    if result.returncode != 0:
+        err = _decode(result.stderr) or _decode(result.stdout)
+        raise RuntimeError(err or f"Could not check whether database {name} exists.")
+    return _decode(result.stdout) == "1"
+
+
+def _terminate_connections(settings: DbSettings, name: str) -> None:
+    _validated_db_name(name)
+    _psql_ok(
+        settings,
+        MAINTENANCE_DB,
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+        f"WHERE datname = '{name}' AND pid <> pg_backend_pid();",
+    )
+
+
+def _rename_database(settings: DbSettings, source: str, target: str) -> None:
+    _psql_ok(
+        settings,
+        MAINTENANCE_DB,
+        f"ALTER DATABASE {_quote_ident(source)} RENAME TO {_quote_ident(target)}",
+    )
+
+
+def _drop_database(settings: DbSettings, name: str) -> None:
+    _terminate_connections(settings, name)
+    _psql_ok(
+        settings,
+        MAINTENANCE_DB,
+        f"DROP DATABASE IF EXISTS {_quote_ident(name)}",
+    )
+
+
+def _rollback_swap(
+    settings: DbSettings,
+    live: str,
+    new_name: str,
+    prev_name: str,
+) -> None:
+    """Put the previous database back under the live name."""
+    _terminate_connections(settings, live)
+    _rename_database(settings, live, new_name)
+    _rename_database(settings, prev_name, live)
+
+
+def _swap_restored_database(
+    settings: DbSettings,
+    live: str,
+    new_name: str,
+    prev_name: str,
+) -> None:
+    """Replace the live database only after the new copy already exists."""
+    _terminate_connections(settings, live)
+    _rename_database(settings, live, prev_name)
+    try:
+        _rename_database(settings, new_name, live)
+    except Exception as exc:
+        try:
+            _rename_database(settings, prev_name, live)
+        except Exception as back_exc:
+            raise RuntimeError(
+                f"Recovery could not finish renaming databases: {exc}. "
+                f"The previous database is still named {prev_name}. "
+                f"Putting the previous name back failed: {back_exc}"
+            ) from exc
+        raise RuntimeError(
+            f"Recovery failed while replacing {live}. "
+            f"The previous database was kept. {exc}"
+        ) from exc
+
+    probe = _psql(
+        settings,
+        live,
+        "SELECT COUNT(*) FROM information_schema.tables "
+        "WHERE table_schema = 'public';",
+        tuples_only=True,
+    )
+    if probe.returncode != 0:
+        err = _decode(probe.stderr) or "Restored database did not respond."
+        try:
+            _rollback_swap(settings, live, new_name, prev_name)
+        except Exception as back_exc:
+            raise RuntimeError(
+                f"{err} The previous database is still named {prev_name}. "
+                f"Putting the previous name back failed: {back_exc}"
+            ) from back_exc
+        raise RuntimeError(err)
+    _drop_database(settings, prev_name)
+
+
 def backup_filename(label: str) -> str:
     safe = re.sub(r"[^a-zA-Z0-9_-]+", "_", (label or "backup").strip().lower()) or "backup"
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
@@ -216,8 +396,7 @@ def create_backup(
         raise RuntimeError(err or "Backup failed (pg_dump error).")
 
     data = dump.stdout or b""
-    if len(data) < 100:
-        raise RuntimeError("Backup file was empty or too small. Check the database.")
+    _validate_dump_bytes(data)
 
     out_path.write_bytes(data)
     return out_path
@@ -248,14 +427,21 @@ def restore_backup(
     stop_app: bool = True,
 ) -> list[str]:
     """
-    Restore a .dump into the local Docker database (sls_lab).
+    Restore a .dump by building a new database, then swapping it into place.
 
-    After a successful restore, start the app with run_app.bat — no extra steps.
+    The live database is renamed only after pg_restore exits 0. A failed
+    restore leaves the live database unchanged. After a successful restore,
+    start the app with run_app.bat.
     """
     settings = settings or load_db_settings()
-    notes: list[str] = []
+    live = _validated_db_name(settings.dbname)
+    if live == MAINTENANCE_DB:
+        raise RuntimeError("Refusing to replace the postgres maintenance database.")
+    new_name, prev_name = _restore_names(live)
+
     dump_file = resolve_dump_file(source)
-    notes.append(f"Using backup file: {dump_file}")
+    validate_custom_dump(dump_file)
+    notes: list[str] = [f"Using backup file: {dump_file}"]
 
     if stop_app:
         notes.extend(stop_streamlit_app())
@@ -265,86 +451,59 @@ def restore_backup(
         raise RuntimeError(msg)
     notes.append(msg)
 
+    if _database_exists(settings, prev_name):
+        raise RuntimeError(
+            f"A previous recovery did not finish. Database {prev_name} still exists. "
+            "Do not drop it until you confirm which copy is the laboratory data."
+        )
+
     remote = "/tmp/sls_lab_restore.dump"
     copy = _run(["docker", "cp", str(dump_file), f"{CONTAINER}:{remote}"], check=False)
     if copy.returncode != 0:
-        err = (copy.stderr or b"").decode("utf-8", errors="replace").strip()
+        err = _decode(copy.stderr)
         raise RuntimeError(err or "Could not copy backup into the database container.")
 
-    # Drop leftover connections so restore can replace objects cleanly.
-    _run(
-        [
-            "docker",
-            "exec",
-            "-e",
-            f"PGPASSWORD={settings.password}",
-            CONTAINER,
-            "psql",
-            "-U",
-            settings.user,
-            "-d",
-            settings.dbname,
-            "-c",
-            (
-                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                f"WHERE datname = '{settings.dbname}' AND pid <> pg_backend_pid();"
-            ),
-        ],
-        check=False,
-    )
+    created = False
+    swapped = False
+    try:
+        _drop_database(settings, new_name)
+        _psql_ok(settings, MAINTENANCE_DB, f"CREATE DATABASE {_quote_ident(new_name)}")
+        created = True
+        restore = _run(
+            [
+                "docker",
+                "exec",
+                "-e",
+                f"PGPASSWORD={settings.password}",
+                CONTAINER,
+                "pg_restore",
+                "-U",
+                settings.user,
+                "-d",
+                new_name,
+                "--exit-on-error",
+                "--single-transaction",
+                "--no-owner",
+                "--no-acl",
+                remote,
+            ],
+            check=False,
+        )
+        if restore.returncode != 0:
+            err = _decode(restore.stderr) or _decode(restore.stdout)
+            raise RuntimeError(err or "Recovery failed (pg_restore error).")
+        _swap_restored_database(settings, live, new_name, prev_name)
+        swapped = True
+    except Exception:
+        if created and not swapped:
+            try:
+                _drop_database(settings, new_name)
+            except Exception as cleanup_exc:
+                raise RuntimeError(
+                    f"Recovery failed, and removing {new_name} also failed: {cleanup_exc}"
+                ) from cleanup_exc
+        raise
 
-    restore = _run(
-        [
-            "docker",
-            "exec",
-            "-e",
-            f"PGPASSWORD={settings.password}",
-            CONTAINER,
-            "pg_restore",
-            "-U",
-            settings.user,
-            "-d",
-            settings.dbname,
-            "--clean",
-            "--if-exists",
-            "--no-owner",
-            "--no-acl",
-            remote,
-        ],
-        check=False,
-    )
-    # pg_restore may return non-zero for non-fatal notices; verify with a query.
-    probe = _run(
-        [
-            "docker",
-            "exec",
-            "-e",
-            f"PGPASSWORD={settings.password}",
-            CONTAINER,
-            "psql",
-            "-U",
-            settings.user,
-            "-d",
-            settings.dbname,
-            "-c",
-            "SELECT COUNT(*) FROM information_schema.tables "
-            "WHERE table_schema = 'public';",
-        ],
-        check=False,
-    )
-    if probe.returncode != 0:
-        err = (restore.stderr or b"").decode("utf-8", errors="replace").strip()
-        raise RuntimeError(err or "Recovery failed. Database did not respond after restore.")
-
-    table_out = (probe.stdout or b"").decode("utf-8", errors="replace")
     notes.append("Database recovery finished successfully.")
-    notes.append(f"Public tables check:\n{table_out.strip()}")
-    if restore.returncode != 0:
-        warn = (restore.stderr or b"").decode("utf-8", errors="replace").strip()
-        if warn:
-            notes.append(
-                "Note: restore reported warnings (often harmless). "
-                "If login works, you can ignore them."
-            )
     notes.append("Next step: double-click run_app.bat and sign in as usual.")
     return notes

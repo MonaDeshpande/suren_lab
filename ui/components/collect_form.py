@@ -1,3 +1,13 @@
+def _ensure_date_state(key: str) -> None:
+    """Replace saved date text with a date before the date box is created."""
+    from services.intake_draft import date_from_session_value
+
+    current = st.session_state.get(key, None)
+    parsed = date_from_session_value(current)
+    if key not in st.session_state or current != parsed:
+        st.session_state[key] = parsed
+
+
 def collect_form(
     prefill: Optional[Customer] = None,
     request_prefill: Optional[TestRequestData] = None,
@@ -247,8 +257,7 @@ def collect_form(
 
         r1, r2 = st.columns(2)
         with r1:
-            if "f_request_date" not in st.session_state:
-                st.session_state["f_request_date"] = None
+            _ensure_date_state("f_request_date")
             st.date_input(
                 "Sample receiving date *",
                 key="f_request_date",
@@ -448,10 +457,16 @@ def collect_form(
                                 locked=status != "pending",
                             )
                             from ui.test_parameter_rows import render_test_parameter_rows
+                            from ui.test_remark_rows import render_test_remark_rows
 
                             render_test_parameter_rows(
                                 sr_no,
                                 default_test_keys_for_category(row_category),
+                            )
+                            render_test_remark_rows(
+                                sr_no,
+                                default_test_keys_for_category(row_category),
+                                locked=status != "pending",
                             )
                             render_named_uncustomized_tests(
                                 sr_no,
@@ -535,8 +550,10 @@ def collect_form(
                     )
                     render_test_method_rows(sr_no, selected_keys, locked=locked)
                     from ui.test_parameter_rows import render_test_parameter_rows
+                    from ui.test_remark_rows import render_test_remark_rows
 
                     render_test_parameter_rows(sr_no, selected_keys)
+                    render_test_remark_rows(sr_no, selected_keys, locked=locked)
                 from ui.test_method_rows import render_named_uncustomized_tests
 
                 render_named_uncustomized_tests(sr_no, locked=locked)
@@ -812,8 +829,7 @@ def collect_form(
                         ("Best before", f"f_best_before_{sr_no}"),
                         ("Date of sampling", f"f_sampling_date_{sr_no}"),
                     ):
-                        if date_key not in st.session_state:
-                            st.session_state[date_key] = None
+                        _ensure_date_state(date_key)
                         st.date_input(
                             date_label,
                             key=date_key,
@@ -833,6 +849,7 @@ def collect_form(
                     )
                 v1, v2 = st.columns(2)
                 with v1:
+                    _ensure_date_state(f"verify_review_date_{sr_no}")
                     st.date_input(
                         "Review Date *",
                         key=f"verify_review_date_{sr_no}",
@@ -933,7 +950,7 @@ def collect_form(
     btn_prev, btn_save = st.columns(2)
     with btn_prev:
         preview_clicked = st.button(
-            "Preview CTR",
+            "Preview Review of Request",
             use_container_width=True,
             disabled=not analyst_options,
             key="ctr_preview_button",
@@ -949,7 +966,10 @@ def collect_form(
 
     if not (preview_clicked or submitted):
         return None
-    submit_action = "preview" if preview_clicked else "save"
+    if preview_clicked:
+        submit_action = "preview"
+    else:
+        submit_action = "save"
 
     sample_df = _sample_editor_df_for_render()
     from services.sample_categories import OTHER_CATEGORY_LABEL

@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 from db.connection import get_db
 from services.audit import log_from_user
-from services.input_store import inputs_for_calculation, merge_saved_inputs
+from services.input_store import SKIPPED_KEY, inputs_for_calculation, merge_saved_inputs
 from services.number_format import format_final_number
 from services.custom_formulas import get_formula, resolve_lab_test
 from services.protocols.test_catalog import (
@@ -114,6 +114,41 @@ class TestResultRow:
     result_numeric: Optional[float]
     calculated_at: Optional[datetime] = None
     formula_id: Optional[int] = None
+
+
+def skip_confirmation_accepted(text: str | None) -> bool:
+    """True only when the analyst typed yes (any case, surrounding spaces ignored)."""
+    return (text or "").strip().lower() == "yes"
+
+
+def result_is_skipped(row: Any) -> bool:
+    """True when the analyst confirmed this test is not required."""
+    inputs = getattr(row, "inputs", None)
+    if isinstance(row, dict):
+        nested = row.get("inputs")
+        inputs = nested if isinstance(nested, dict) else row
+    if not isinstance(inputs, dict):
+        return False
+    flag = inputs.get(SKIPPED_KEY)
+    if isinstance(flag, str):
+        return flag.strip().lower() in {"true", "yes", "1"}
+    return bool(flag)
+
+
+def result_is_complete_for_protocol(row: Any) -> bool:
+    """Saved worksheet or an explicit skip. Either one unblocks the protocol."""
+    if result_is_skipped(row):
+        return True
+    if (getattr(row, "result_value", "") or "").strip():
+        return True
+    inputs = getattr(row, "inputs", None) or {}
+    if not isinstance(inputs, dict):
+        return False
+    return any(
+        str(value).strip()
+        for key, value in inputs.items()
+        if key != SKIPPED_KEY
+    )
 
 
 def sync_reception_protocol_header(
@@ -496,6 +531,88 @@ def save_test_result(
         result_value=display,
         result_numeric=numeric,
         formula_id=formula_id,
+    )
+
+
+def skip_test_result(
+    sample_id: int,
+    test_key: str,
+    actor=None,
+) -> TestResultRow:
+    """
+    Mark an assigned catalog test as not required.
+
+    Does not run the formula. A later Calculate & save overwrites this row.
+    """
+    tk = (test_key or "").strip()
+    if not tk:
+        raise ValueError("test_key is required.")
+    try:
+        test = get_test(tk)
+    except KeyError as exc:
+        raise ValueError(f"Unknown test_key: {tk}") from exc
+
+    method = test.method or ""
+    try:
+        from services.test_methods import sample_method_snapshot
+
+        reception_method = sample_method_snapshot(int(sample_id), tk)
+        if reception_method:
+            method = reception_method
+    except Exception:  # noqa: BLE001
+        pass
+
+    stored_inputs = {SKIPPED_KEY: True}
+    sql = """
+        INSERT INTO sample_test_results (
+            sample_id, test_key, test_name, method, unit,
+            inputs_json, result_value, result_numeric, formula_id, calculated_at
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+        ON CONFLICT (sample_id, test_key) DO UPDATE SET
+            test_name = EXCLUDED.test_name,
+            method = EXCLUDED.method,
+            unit = EXCLUDED.unit,
+            inputs_json = EXCLUDED.inputs_json,
+            result_value = EXCLUDED.result_value,
+            result_numeric = EXCLUDED.result_numeric,
+            formula_id = EXCLUDED.formula_id,
+            is_active = TRUE,
+            calculated_at = NOW()
+    """
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    int(sample_id),
+                    tk,
+                    test.name,
+                    method,
+                    "",
+                    json.dumps(stored_inputs),
+                    "",
+                    None,
+                    None,
+                ),
+            )
+
+    log_from_user(
+        actor,
+        "result.skip",
+        "sample_test_results",
+        sample_id,
+        details=f"{tk}=skipped",
+    )
+    return TestResultRow(
+        test_key=tk,
+        test_name=test.name,
+        method=method,
+        unit="",
+        inputs=stored_inputs,
+        result_value="",
+        result_numeric=None,
+        formula_id=None,
     )
 
 

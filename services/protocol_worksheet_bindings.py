@@ -352,7 +352,9 @@ FOOD_WORKSHEET_BINDINGS: dict[str, WorksheetBinding] = {
     ),
     "sulphated_ash": _binding(
         "sulphated_ash",
-        ("empty Crucible", "Before Ignition"),
+        # "empty Crucible" is also the Total Ash table, which is the first match
+        # and is removed when that test is not in the package.
+        ("Sulphated Ash",),
         legacy_table_index=15,
         section_title_patterns=("SULPHATED",),
         reading_rows=_rows(

@@ -199,6 +199,17 @@ def _mark_layout_table(tbl_el) -> None:
             tr_pr.append(OxmlElement("w:cantSplit"))
 
 
+def _strip_yellow_highlight(element) -> None:
+    """Drop Word yellow highlight. Leave the text and the rest of the formatting."""
+    for highlight in list(element.findall(".//" + qn("w:highlight"))):
+        val = (highlight.get(qn("w:val")) or highlight.get("val") or "").lower()
+        if val != "yellow":
+            continue
+        parent = highlight.getparent()
+        if parent is not None:
+            parent.remove(highlight)
+
+
 def _strip_paragraph_section(paragraph_el) -> None:
     p_pr = paragraph_el.find(qn("w:pPr"))
     if p_pr is None:
@@ -208,11 +219,25 @@ def _strip_paragraph_section(paragraph_el) -> None:
         p_pr.remove(sect)
 
 
-def layout_body_elements(docx_bytes: bytes, values: dict[str, str]) -> list:
+def layout_body_elements(
+    docx_bytes: bytes,
+    values: dict[str, str],
+    row=None,
+    ctx: Optional[dict] = None,
+) -> list:
     """Body paragraphs and tables from the upload, with placeholders filled."""
     src = Document(io.BytesIO(docx_bytes))
     for paragraph in src.element.body.iter(qn("w:p")):
         _replace_paragraph_placeholders(paragraph, values)
+    if row is not None:
+        worked = [
+            line.strip()
+            for line in (values.get("WORKED") or "").split("\n")
+            if line.strip()
+        ]
+        from services.protocol_reference_fill import fill_known_test_yellow
+
+        fill_known_test_yellow(src, row, ctx, worked)
 
     elements = []
     for child in list(src.element.body):
@@ -225,12 +250,14 @@ def layout_body_elements(docx_bytes: bytes, values: dict[str, str]) -> list:
                 continue
             if text.lower().startswith("disclaimer"):
                 continue
+            _strip_yellow_highlight(child)
             elements.append(deepcopy(child))
         elif child.tag == qn("w:tbl"):
             blob = _element_text(child)
             if _is_letterhead_text(blob):
                 continue
             _mark_layout_table(child)
+            _strip_yellow_highlight(child)
             elements.append(deepcopy(child))
     while elements and elements[0].tag == qn("w:p") and not _element_text(elements[0]):
         elements.pop(0)
@@ -244,9 +271,36 @@ _PARAGRAPH_HEADING_PATTERNS = {
     "calories": ["ENERGY", "CALORIES"],
     "carbohydrate": ["CARBOHYDRATE"],
 }
+# Tests that share one template heading still need their own title.
+_OWN_HEADING_PATTERNS = {
+    "invert_sugar": ["INVERT"],
+    "reducing_sugar": ["REDUCING"],
+    "sucrose": ["SUCROSE"],
+    "added_sugar": ["ADDED SUGAR"],
+    "total_sugar": ["TOTAL SUGAR"],
+}
+_HEADING_NAMES = {
+    "invert_sugar": "Invert sugar",
+    "reducing_sugar": "Reducing sugar",
+    "sucrose": "Sucrose",
+    "added_sugar": "Added sugar",
+    "total_sugar": "Total sugar",
+}
+_SUGAR_LAYOUT_KEYS = frozenset(
+    {
+        "invert_sugar",
+        "reducing_sugar",
+        "sucrose",
+        "added_sugar",
+        "total_sugar",
+    }
+)
 
 
 def _patterns_for_test(test_key: str, test_name: str) -> list[str]:
+    own = _OWN_HEADING_PATTERNS.get(test_key)
+    if own:
+        return list(own)
     proto = _proto()
     patterns: list[str] = []
     for _indices, keys, title_patterns in proto.FOOD_PRUNE_BLOCKS:
@@ -320,6 +374,8 @@ def _section_elements(doc: Document, start, patterns: list[str]) -> list:
     span = [start]
     nxt = start.getnext()
     while nxt is not None:
+        if nxt.tag == qn("w:sectPr"):
+            break
         if nxt.tag.endswith("p"):
             text = (Paragraph(nxt, doc).text or "").strip()
             if text and _is_other_heading(text, patterns):
@@ -392,6 +448,99 @@ def _drop_leading_title(elements: list, patterns: list[str]) -> list:
     return kept
 
 
+def _layout_heading_name(test_key: str, test_name: str) -> str:
+    preset = _HEADING_NAMES.get(test_key)
+    if preset:
+        return preset
+    name = (test_name or "").strip().rstrip(":=").strip()
+    if name:
+        return name
+    return (test_key or "Test").replace("_", " ").title()
+
+
+def _title_base(text: str) -> str:
+    proto = _proto()
+    first = (text or "").split("\n", 1)[0].strip()
+    base = proto._strip_section_title_number(first).strip().rstrip(":=").strip()
+    return base.lower()
+
+
+def _find_exact_heading(doc: Document, base: str):
+    seen = False
+    wanted = (base or "").strip().lower()
+    for child in doc.element.body:
+        if _observation_started(doc, child):
+            seen = True
+            continue
+        if not seen or not child.tag.endswith("p"):
+            continue
+        text = (Paragraph(child, doc).text or "").strip()
+        if text and _title_base(text) == wanted and _proto()._is_observation_section_title_line(text):
+            return child
+    return None
+
+
+def _section_has_layout(elements: list) -> bool:
+    for element in elements:
+        if not element.tag.endswith("tbl"):
+            continue
+        for desc in element.iter(qn("w:tblDescription")):
+            if (desc.get(qn("w:val")) or "") == LAYOUT_TABLE_MARK:
+                return True
+    return False
+
+
+def _retitle_heading(doc: Document, element, name: str) -> None:
+    proto = _proto()
+    base = (name or "").strip().rstrip(":=").strip() or "Test"
+    proto._set_paragraph_text(Paragraph(element, doc), f"{base}:")
+    _number_inserted_heading(doc, element)
+
+
+def _insert_heading_after(doc: Document, anchor, name: str):
+    new_p = OxmlElement("w:p")
+    anchor.addnext(new_p)
+    _retitle_heading(doc, new_p, name)
+    return new_p
+
+
+def _replace_section(doc: Document, start, patterns: list[str], elements: list) -> None:
+    span = _section_elements(doc, start, patterns)
+    for element in span[1:]:
+        parent = element.getparent()
+        if parent is not None:
+            parent.remove(element)
+    _insert_after(start, elements)
+    _proto()._ensure_one_blank_after(doc, elements[-1])
+
+
+def _remove_plain_sugar_section(doc: Document):
+    """Drop the shared Sugar heading and its box. Return the element before it."""
+    shared = _find_exact_heading(doc, "sugar")
+    if shared is None:
+        return None
+    span = _section_elements(doc, shared, [])
+    if _section_has_layout(span):
+        return None
+    anchor = shared.getprevious()
+    for element in span:
+        parent = element.getparent()
+        if parent is not None:
+            parent.remove(element)
+    return anchor
+
+
+def _append_layout(doc: Document, elements: list, name: str, anchor=None) -> None:
+    if anchor is None:
+        anchor = _last_observation_anchor(doc)
+    if anchor is None:
+        logger.warning("No observation anchor for %s; layout skipped", name)
+        return
+    heading = _insert_heading_after(doc, anchor, name)
+    _insert_after(heading, elements)
+    _proto()._ensure_one_blank_after(doc, elements[-1])
+
+
 def _number_inserted_heading(doc: Document, first_el) -> None:
     if first_el is None or not first_el.tag.endswith("p"):
         return
@@ -436,34 +585,33 @@ def apply_formula_layouts(
     """Replace or append observation blocks for tests that have an uploaded file."""
     if not layouts:
         return
+    sugar_anchor = None
+    if any(key in _SUGAR_LAYOUT_KEYS for key in ordered_keys):
+        sugar_anchor = _remove_plain_sugar_section(doc)
     for test_key in ordered_keys:
         payload = layouts.get(test_key)
         row = by_key.get(test_key)
         if not payload or row is None:
             continue
         values = placeholder_values(test_key, row, ctx)
-        elements = layout_body_elements(payload, values)
+        elements = layout_body_elements(payload, values, row, ctx)
         if not elements:
             continue
-        patterns = _patterns_for_test(test_key, getattr(row, "test_name", "") or "")
+        test_name = getattr(row, "test_name", "") or ""
+        patterns = _patterns_for_test(test_key, test_name)
+        name = _layout_heading_name(test_key, test_name)
+        elements = _drop_leading_title(elements, patterns)
+        if not elements:
+            continue
         start = _find_section_start(doc, patterns) if patterns else None
         if start is not None:
-            elements = _drop_leading_title(elements, patterns)
-            if not elements:
-                continue
-            span = _section_elements(doc, start, patterns)
-            for element in span[1:]:
-                parent = element.getparent()
-                if parent is not None:
-                    parent.remove(element)
-            _insert_after(start, elements)
+            _replace_section(doc, start, patterns, elements)
             continue
-        anchor = _last_observation_anchor(doc)
-        if anchor is None:
-            logger.warning("No observation anchor for %s; layout skipped", test_key)
-            continue
-        _insert_after(anchor, elements)
-        _number_inserted_heading(doc, elements[0])
+        anchor = sugar_anchor if test_key in _SUGAR_LAYOUT_KEYS else None
+        _append_layout(doc, elements, name, anchor)
+        if anchor is not None and elements:
+            following = elements[-1].getnext()
+            sugar_anchor = elements[-1] if following is None else following
 
 
 def apply_layouts_for_results(doc: Document, sample, by_key: dict, ctx: Optional[dict] = None) -> None:
@@ -476,7 +624,18 @@ def apply_layouts_for_results(doc: Document, sample, by_key: dict, ctx: Optional
     selected: list[str] = []
     if sample is not None and hasattr(sample, "selected_test_keys"):
         selected = list(sample.selected_test_keys())
-    ordered = [key for key in selected if key in layouts and key in by_key]
+    order = selected
+    if sample is not None:
+        from services.protocols.test_catalog import (
+            catalog_keys_for_category,
+            work_test_keys,
+        )
+
+        order = work_test_keys(
+            selected,
+            catalog_keys_for_category(getattr(sample, "category", None)),
+        )
+    ordered = [key for key in order if key in layouts and key in by_key]
     for key in by_key:
         if key in layouts and key not in ordered:
             ordered.append(key)

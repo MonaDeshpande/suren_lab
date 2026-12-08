@@ -158,7 +158,10 @@ def render_named_uncustomized_tests(sr_no: int, *, locked: bool) -> None:
             for index, item in enumerate(current):
                 name = str((item or {}).get("name") or "").strip()
                 method = str((item or {}).get("method") or "").strip()
+                remark = str((item or {}).get("remark") or "").strip()
                 shown = f"{name} — {method}" if method else name
+                if remark:
+                    shown = f"{shown} — {remark}"
                 cols = st.columns([5, 1])
                 cols[0].write(shown)
                 if locked:
@@ -175,7 +178,8 @@ def render_named_uncustomized_tests(sr_no: int, *, locked: bool) -> None:
             return
         name_key = f"intake_named_name_{sr_no}"
         method_key = f"intake_named_method_{sr_no}"
-        name_col, method_col, add_col = st.columns([2, 2, 1])
+        remark_key = f"intake_named_remark_{sr_no}"
+        name_col, method_col, remark_col, add_col = st.columns([2, 2, 2, 1])
         with name_col:
             st.text_input("Test name", key=name_key, placeholder="Test name")
         with method_col:
@@ -184,10 +188,17 @@ def render_named_uncustomized_tests(sr_no: int, *, locked: bool) -> None:
                 key=method_key,
                 placeholder="Method, if any",
             )
+        with remark_col:
+            st.text_input(
+                "Remark (optional)",
+                key=remark_key,
+                placeholder="Remark for this sample, if any",
+            )
         with add_col:
             if st.button("Add this test", key=f"intake_named_add_{sr_no}"):
                 name = str(st.session_state.get(name_key, "") or "").strip()
                 method = str(st.session_state.get(method_key, "") or "").strip()
+                remark = str(st.session_state.get(remark_key, "") or "").strip()
                 if not name:
                     st.error("Enter the test name.")
                     return
@@ -198,8 +209,9 @@ def render_named_uncustomized_tests(sr_no: int, *, locked: bool) -> None:
                 ):
                     st.error(f"{name} is already on this sample.")
                     return
-                rows.append({"name": name, "method": method})
+                rows.append({"name": name, "method": method, "remark": remark})
                 st.session_state[list_key] = rows
                 st.session_state[name_key] = ""
                 st.session_state[method_key] = ""
+                st.session_state[remark_key] = ""
                 st.rerun()

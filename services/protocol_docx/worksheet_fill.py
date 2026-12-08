@@ -130,9 +130,17 @@ def _prune_worksheet_tables(
     """Drop worksheet tables (and section titles) for tests that were not conducted."""
     blocks_to_remove: list[tuple[list[int], list[str], list[str]]] = []
     for indices, keys, title_patterns in blocks:
+        key_set = set(keys)
         if keys == ["appearance"]:
             if keep_appearance_block or conducted.intersection(keys):
                 continue
+        elif key_set and key_set <= FOOD_SUGAR_TEMPLATE_KEYS:
+            # Shared Fehling boxes are replaced by one uploaded section per test.
+            sugar_patterns = list(title_patterns)
+            if not any(pat.upper() == "SUGAR" for pat in sugar_patterns):
+                sugar_patterns.append("SUGAR")
+            blocks_to_remove.append((indices, keys, sugar_patterns))
+            continue
         elif conducted.intersection(keys):
             continue
         blocks_to_remove.append((indices, keys, title_patterns))
@@ -162,6 +170,10 @@ def _prune_worksheet_tables(
             _delete_table(table)
 
 
+def _heading_title_base(first_line: str) -> str:
+    return _strip_section_title_number(first_line).strip().rstrip(":=").strip()
+
+
 def _heading_matches_excluded_patterns(
     first_line: str,
     excluded_title_patterns: list[tuple[str, ...]],
@@ -175,6 +187,44 @@ def _heading_matches_excluded_patterns(
         for patterns in excluded_title_patterns
         for pat in patterns
     )
+
+
+def _heading_belongs_to_included_test(first_line: str, included: set[str]) -> bool:
+    """Keep a heading that names a test still on the protocol.
+
+    Added/total sugar and invert/reducing/sucrose both use a Sugar heading.
+    An unused block's ``SUGAR`` pattern must not delete the conducted section.
+    """
+    base = _heading_title_base(first_line).upper()
+    if not base:
+        return False
+    for key, title in _WORKSHEET_SECTION_TITLES.items():
+        if key not in included:
+            continue
+        token = title.upper().rstrip(":=").strip()
+        if token and base == token:
+            return True
+    upper = first_line.upper()
+    for _indices, keys, patterns in FOOD_PRUNE_BLOCKS:
+        if not included.intersection(keys):
+            continue
+        if any(pat.upper() in upper for pat in patterns):
+            return True
+    return False
+
+
+def _nutrition_section_heading_excluded(first_line: str, included: set[str]) -> bool:
+    """Carbohydrate, energy, and protein headings are not worksheet tables."""
+    base = _heading_title_base(first_line).lower()
+    if base.startswith("carbohydrate") and "carbohydrate" not in included:
+        return True
+    if base.startswith("energy") and "calories" not in included:
+        return True
+    if base.startswith("total protein") and "protein" not in included:
+        return True
+    if base == "protein" and "protein" not in included:
+        return True
+    return False
 
 
 def _nutrition_formula_paragraph_excluded(
@@ -240,7 +290,15 @@ def _prune_food_paragraph_sections(doc: Document, included: set[str]) -> None:
         first_line = text.split("\n", 1)[0].strip()
         upper_first = first_line.upper()
         if _is_observation_test_heading(first_line):
-            if _heading_matches_excluded_patterns(first_line, excluded_title_patterns):
+            excluded_hit = _heading_matches_excluded_patterns(
+                first_line, excluded_title_patterns
+            )
+            if excluded_hit and not _heading_belongs_to_included_test(
+                first_line, included
+            ):
+                removing_section = True
+                to_remove.append(child)
+            elif _nutrition_section_heading_excluded(first_line, included):
                 removing_section = True
                 to_remove.append(child)
             else:
@@ -881,6 +939,7 @@ _FOOD_SUGAR_READING_SKIP_KEYS = frozenset(
     {
         "invert_sugar",
         "reducing_sugar",
+        "sucrose",
         "added_sugar",
         "total_sugar",
     }
@@ -1239,7 +1298,5 @@ def _fill_worksheet_readings(
         _fill_water_calcium_edta_standardization_readings(tables, by_key)
         return
 
-    _fill_food_sugar_readings(doc, tables, by_key, keys, added_total=True)
-    _fill_food_sugar_readings(doc, tables, by_key, keys, fssai=True)
     if "protein" in by_key:
         _fill_nutrition_protein_normality_readings(doc, tables, sample, by_key)

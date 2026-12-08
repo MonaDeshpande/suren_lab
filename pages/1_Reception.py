@@ -194,10 +194,9 @@ def _edit_request_flow(actor) -> None:
     for w in validation_warnings(data):
         st.warning(w)
 
-    from ui.reception_save import CTR_PREVIEW_FP_KEY, _ctr_fingerprint
-    from ui.report_preview import require_matching_preview
+    from ui.reception_save import require_save_preview
 
-    if not require_matching_preview(CTR_PREVIEW_FP_KEY, _ctr_fingerprint(data)):
+    if not require_save_preview(data):
         return
 
     gen_by = document_actor_display_name(actor)

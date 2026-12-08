@@ -9,13 +9,15 @@ from __future__ import annotations
 from typing import Any
 
 RECALC_KEY = "recalc"
+SKIPPED_KEY = "skipped"
+_NON_READING_KEYS = frozenset({RECALC_KEY, SKIPPED_KEY})
 
 
 def primary_inputs(inputs: dict[str, Any] | None) -> dict[str, Any]:
-    """Top-level worksheet values excluding the recalc bucket."""
+    """Top-level worksheet values excluding the recalc bucket and skip flag."""
     if not inputs:
         return {}
-    return {k: v for k, v in inputs.items() if k != RECALC_KEY}
+    return {k: v for k, v in inputs.items() if k not in _NON_READING_KEYS}
 
 
 def recalc_inputs(inputs: dict[str, Any] | None) -> dict[str, Any]:
@@ -29,12 +31,12 @@ def recalc_inputs(inputs: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _norm_inputs(values: dict[str, Any]) -> dict[str, str]:
-    return {k: str(v).strip() for k, v in values.items() if k != RECALC_KEY}
+    return {k: str(v).strip() for k, v in values.items() if k not in _NON_READING_KEYS}
 
 
 def inputs_for_calculation(stored: dict[str, Any]) -> dict[str, Any]:
     """Values used for the latest saved result (recalc when present)."""
-    rec = recalc_inputs(stored)
+    rec = {k: v for k, v in recalc_inputs(stored).items() if k != SKIPPED_KEY}
     if rec:
         return rec
     return primary_inputs(stored)

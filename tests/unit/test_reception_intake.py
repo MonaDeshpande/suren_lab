@@ -525,3 +525,148 @@ class TestUnionPackageTestLists:
         )
         assert wl == ["protein"]
         assert nwl == []
+
+
+def test_renamed_row_uses_apply_stack_when_pin_is_missing(monkeypatch):
+    from types import SimpleNamespace
+
+    from ui import components as ui_components
+    from ui.components import INTAKE_PACKAGE_APPLY_STACK_KEY
+
+    pkg = SimpleNamespace(
+        id=60,
+        is_active=True,
+        sample_product_name="Jaggery",
+    )
+
+    def _lookup(*_args, **_kwargs):
+        raise AssertionError("renamed row must not create a package by the report name")
+
+    monkeypatch.setattr("services.test_packages.get_package", lambda package_id: pkg)
+    monkeypatch.setattr(ui_components, "_cached_resolve_package_for_product", _lookup)
+    monkeypatch.setattr(
+        "services.test_packages.package_to_resolved",
+        lambda loaded: SimpleNamespace(
+            package_id=loaded.id,
+            sample_product_name=loaded.sample_product_name,
+        ),
+    )
+    state = _SessionState({INTAKE_PACKAGE_APPLY_STACK_KEY: [60]})
+    with patch.object(ui_components.st, "session_state", state):
+        resolved = ui_components._food_resolved_for_row(
+            {"Sr. No": 1, "Name of sample": "Jaggery Black"},
+            "food",
+        )
+    assert resolved.package_id == 60
+    assert state["intake_row_package_id_1"] == 60
+
+
+def test_same_package_does_not_replace_selected_tests():
+    from types import SimpleNamespace
+
+    from ui import components as ui_components
+
+    resolved = SimpleNamespace(
+        sample_product_name="Jaggery",
+        package_id=60,
+        package_version_no=2,
+        catalog_test_keys_with_logo=["moisture"],
+        saved_test_keys_with_logo=[],
+        catalog_test_keys_without_logo=[],
+        saved_test_keys_without_logo=[],
+    )
+    state = _SessionState(
+        {
+            "intake_resolved_fp_1": "Jaggery|60|1",
+            "intake_wl_keys_1": ["moisture", "total_ash"],
+            "intake_nwl_keys_1": [],
+            "intake_wl_labels_1": ["keep"],
+            "intake_nwl_labels_1": [],
+        }
+    )
+    with patch.object(ui_components.st, "session_state", state):
+        ui_components._sync_intake_from_resolved(1, resolved)
+    assert state["intake_wl_keys_1"] == ["moisture", "total_ash"]
+    assert state["intake_wl_labels_1"] == ["keep"]
+
+
+def test_renamed_row_keeps_applied_package(monkeypatch):
+    from types import SimpleNamespace
+
+    from ui import components as ui_components
+
+    pkg = SimpleNamespace(
+        id=60,
+        is_active=True,
+        sample_product_name="Jaggery",
+        test_keys_with_logo=["moisture"],
+        test_keys_without_logo=[],
+    )
+
+    def _lookup(*_args, **_kwargs):
+        raise AssertionError("renamed row must not create a package by the report name")
+
+    monkeypatch.setattr("services.test_packages.get_package", lambda package_id: pkg)
+    monkeypatch.setattr(ui_components, "_cached_resolve_package_for_product", _lookup)
+    monkeypatch.setattr(
+        "services.test_packages.package_to_resolved",
+        lambda loaded: SimpleNamespace(
+            package_id=loaded.id,
+            sample_product_name=loaded.sample_product_name,
+        ),
+    )
+    state = _SessionState({"intake_row_package_id_1": 60})
+    with patch.object(ui_components.st, "session_state", state):
+        resolved = ui_components._food_resolved_for_row(
+            {"Sr. No": 1, "Name of sample": "Jaggery Black"},
+            "food",
+        )
+    assert resolved.package_id == 60
+    assert resolved.sample_product_name == "Jaggery"
+
+
+def test_renamed_sample_save_keeps_package_and_report_name(monkeypatch):
+    from types import SimpleNamespace
+
+    from services.requests import (
+        SampleRow,
+        _resolve_sample_tests,
+        _sync_food_product_memory_defaults,
+    )
+
+    pkg = SimpleNamespace(
+        id=60,
+        is_active=True,
+        sample_product_name="Jaggery",
+        current_version_no=1,
+    )
+    monkeypatch.setattr("services.test_packages.get_package", lambda package_id: pkg)
+
+    def _forbid(*_args, **_kwargs):
+        raise AssertionError("renamed report name must not open a new product package")
+
+    monkeypatch.setattr("services.requests.resolve_package_for_product", _forbid)
+    monkeypatch.setattr("services.requests.upsert_food_product_defaults", _forbid)
+
+    sample = SampleRow(
+        sr_no=1,
+        sample_name="Jaggery Black",
+        category="food",
+        parameters="FSSAI",
+        parameters_select="FSSAI",
+        package_id=60,
+        package_version_no=1,
+        package_type="fssai",
+        tests_with_logo=["moisture"],
+        test_keys=["moisture"],
+    )
+    _keys, _label, _tests, pkg_id, pkg_ver, _ptype = _resolve_sample_tests(
+        sample, "food"
+    )
+    assert pkg_id == 60
+    assert pkg_ver == 1
+    assert sample.sample_name == "Jaggery Black"
+
+    _sync_food_product_memory_defaults([sample], None)
+    assert sample.package_id == 60
+    assert sample.sample_name == "Jaggery Black"

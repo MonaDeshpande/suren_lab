@@ -22,9 +22,6 @@ def _fill_worksheet_formulas(
         food_worksheet_bindings_for_sample(sample) if not is_water else {}
     )
 
-    if not is_water:
-        _apply_food_sugar_formula_row(doc, tables, sample, by_key, ctx)
-
     for test_key in keys:
         if test_key in NUTRITION_PARAGRAPH_FORMULA_TESTS:
             continue
@@ -532,6 +529,8 @@ def fill_protocol_docx_bytes(
     if is_water:
         _remove_orphan_page_break_paragraphs(doc, drop_stray_empty_between_tables=True)
     elif is_food:
+        _ensure_missing_worksheet_section_titles(doc, conducted)
+        _promote_inline_worksheet_section_titles(doc, conducted)
         _prune_worksheet_tables(doc, FOOD_PRUNE_BLOCKS, conducted)
         _prune_food_paragraph_sections(doc, conducted)
         _remove_orphan_page_break_paragraphs(
@@ -579,7 +578,6 @@ def fill_protocol_docx_bytes(
         _apply_nutrition_formula_paragraph_layout(doc, by_key)
     if is_food_house_style:
         _remove_food_worksheet_template_signatures(doc)
-        _apply_protocol_end_signatures(doc, sample, header)
     if is_food_house_style:
         _normalize_food_protocol_table_widths(doc)
         _normalize_food_protocol_visual_layout(doc)
@@ -588,6 +586,7 @@ def fill_protocol_docx_bytes(
     if is_food_house_style:
         _ensure_blank_line_before_result_table(doc, sample)
         _normalize_protocol_typography(doc, sample)
+        _right_align_food_worksheet_readings(doc)
     if not is_water and not is_food_house_style:
         _blank_director_approval(doc)
     if not is_water:
@@ -641,16 +640,20 @@ def unsaved_selected_test_names(
 
     Used as a generate-time warning so worksheet Readings are not left blank.
     """
+    from services.protocol_store import result_is_complete_for_protocol
+
     saved: set[str] = set()
     for row in results:
-        has_value = bool((row.result_value or "").strip())
-        has_inputs = any(
-            str(v).strip() != "" for v in (row.inputs or {}).values()
-        )
-        if has_value or has_inputs:
+        if result_is_complete_for_protocol(row):
             saved.add(row.test_key)
+    from services.protocols.test_catalog import catalog_keys_for_category, work_test_keys
+
     missing: list[str] = []
-    for key in sample.selected_test_keys():
+    required = work_test_keys(
+        sample.selected_test_keys(),
+        catalog_keys_for_category(sample.category),
+    )
+    for key in required:
         if key not in TEST_CATALOG:
             continue
         if key not in saved:

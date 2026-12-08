@@ -49,7 +49,11 @@ from services.protocol_store import (  # noqa: E402
     get_protocol_header,
     get_result_context,
     list_results,
+    result_is_complete_for_protocol,
+    result_is_skipped,
     save_test_result,
+    skip_confirmation_accepted,
+    skip_test_result,
     upsert_protocol_header,
     validate_analysis_date_range,
 )
@@ -153,6 +157,31 @@ def _samples_table_rows(
                 row["Micro analyst"] = getattr(s, "assigned_micro_analyst_name", "") or "—"
         rows.append(row)
     return rows
+
+
+@st.dialog("Skip this test")
+def confirm_skip_test(sample_id: int, test_key: str, test_name: str, actor) -> None:
+    """Ask the analyst to type yes before marking a test as not required."""
+    st.markdown("Are you sure you want to skip this test?")
+    st.markdown(f"**{test_name}**")
+    typed = st.text_input(
+        "Type yes to confirm",
+        key=f"analyst_skip_typed_{sample_id}_{test_key}",
+    )
+    if st.button(
+        "Skip test",
+        type="primary",
+        key=f"analyst_skip_confirm_{sample_id}_{test_key}",
+    ):
+        if skip_confirmation_accepted(typed):
+            skip_test_result(sample_id, test_key, actor=actor)
+            st.session_state.pop(f"analyst_skip_open_{sample_id}", None)
+            st.rerun()
+        else:
+            st.error("Type yes to skip this test.")
+    if st.button("Cancel", key=f"analyst_skip_cancel_{sample_id}_{test_key}"):
+        st.session_state.pop(f"analyst_skip_open_{sample_id}", None)
+        st.rerun()
 
 
 def main() -> None:
@@ -483,15 +512,19 @@ def main() -> None:
             }
         )
     saved_count = sum(1 for row in checklist_rows if row["Status"] == "Saved")
+    skipped_count = sum(1 for row in checklist_rows if row["Status"] == "Skipped")
     total_count = len(checklist_rows)
 
     render_section_title(
         "4. Tests to conduct",
         "All tests assigned by Reception for this sample (one list per sample — with-logo "
         "and without-logo splits apply only when Reviewer generates the final report). "
-        "Complete each pending test before generating the protocol document.",
+        "Complete each pending test before generating the protocol document. "
+        "Skip a test only when it is not required.",
     )
-    st.caption(f"**{saved_count} of {total_count}** tests saved")
+    st.caption(
+        f"**{saved_count}** saved, **{skipped_count}** skipped, **{total_count}** total"
+    )
     if checklist_rows:
         st.dataframe(
             pd.DataFrame(checklist_rows),
@@ -554,6 +587,19 @@ def main() -> None:
     if choice:
         prior = {r.test_key: r for r in results}
         prior_row = prior.get(choice)
+        if prior_row is not None and result_is_skipped(prior_row):
+            st.info(
+                f"**{labels[choice]}** is skipped. This test is not required. "
+                "Calculate & save to perform it instead."
+            )
+        else:
+            if st.button(
+                "Skip this test",
+                key=f"analyst_skip_btn_{selected.id}_{choice}",
+            ):
+                st.session_state[f"analyst_skip_open_{selected.id}"] = choice
+            if st.session_state.get(f"analyst_skip_open_{selected.id}") == choice:
+                confirm_skip_test(selected.id, choice, labels[choice], actor)
         formula_options = list_formula_options(choice)
         selected_formula_id: int | None = None
         if len(formula_options) > 1:
@@ -1256,16 +1302,9 @@ def main() -> None:
     from services.micro_protocol_docx import suggest_micro_protocol_filename
 
     saved_keys = {
-        r.test_key
-        for r in results
-        if (r.result_value or "").strip()
-        or any(str(v).strip() for v in (r.inputs or {}).values())
+        r.test_key for r in results if result_is_complete_for_protocol(r)
     }
-    keys_to_check = (
-        role_keys
-        if role_keys is not None
-        else selected.selected_test_keys()
-    )
+    keys_to_check = role_keys if role_keys is not None else assigned
     missing_saves = [
         test_unsaved_display_name(k)
         for k in keys_to_check

@@ -661,6 +661,10 @@ def water_protocol_includes_micro(role_keys: list[str] | None) -> bool:
 
 def worksheet_result_is_saved(row) -> bool:
     """True when a saved worksheet row has a result value or non-empty inputs."""
+    from services.protocol_store import result_is_skipped
+
+    if result_is_skipped(row):
+        return False
     if (row.result_value or "").strip():
         return True
     return any(str(v).strip() for v in (row.inputs or {}).values())
@@ -693,6 +697,12 @@ def assigned_test_keys_for_sample(
         if not pending_only:
             keys = catalog_order
 
+    if keys and "sucrose" in keys:
+        from services.protocols.test_catalog import supporting_test_keys
+
+        for extra in supporting_test_keys(keys):
+            keys.append(extra)
+
     assigned = [k for k in catalog_order if k in keys]
     extra = [k for k in keys if k not in catalog_order]
     assigned = assigned + extra if keys else list(catalog_order)
@@ -700,6 +710,14 @@ def assigned_test_keys_for_sample(
         allowed = set(role_keys)
         assigned = [k for k in assigned if k in allowed]
     return assigned
+
+
+def _checklist_row_skipped(saved_row) -> bool:
+    if saved_row is None:
+        return False
+    from services.protocol_store import result_is_skipped
+
+    return result_is_skipped(saved_row)
 
 
 def analyst_test_checklist_rows(
@@ -738,13 +756,14 @@ def analyst_test_checklist_rows(
                         or (saved_row.method if saved_row else "")
                         or "—"
                     ),
-                    "Status": "Pending",
-                    "Result": "—",
+                    "Status": "Skipped" if _checklist_row_skipped(saved_row) else "Pending",
+                    "Result": "Not required" if _checklist_row_skipped(saved_row) else "—",
                 }
             )
             continue
+        skipped = _checklist_row_skipped(saved_row)
         saved = saved_row is not None and worksheet_result_is_saved(saved_row)
-        result_display = "—"
+        result_display = "Not required" if skipped else "—"
         if saved and saved_row:
             val = (saved_row.result_value or "").strip()
             unit = (saved_row.unit or "").strip()
@@ -757,7 +776,7 @@ def analyst_test_checklist_rows(
                 "Sr": idx,
                 "Test": test.name,
                 "Method": snapshots.get(key) or test.method or "—",
-                "Status": "Saved" if saved else "Pending",
+                "Status": "Skipped" if skipped else ("Saved" if saved else "Pending"),
                 "Result": result_display,
             }
         )

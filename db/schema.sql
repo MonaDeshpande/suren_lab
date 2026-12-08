@@ -480,6 +480,25 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_test_methods_active_text
 CREATE INDEX IF NOT EXISTS idx_test_methods_key
     ON test_methods (test_key, is_active);
 
+-- ---------------------------------------------------------------------------
+-- test_specifications  (specification lines a reviewer has saved for a test)
+-- The reviewer picks one of the active lines when making a food report.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS test_specifications (
+    id                   SERIAL PRIMARY KEY,
+    test_key             TEXT        NOT NULL,
+    specification_text   TEXT        NOT NULL,
+    is_active            BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_test_specifications_active_text
+    ON test_specifications (test_key, lower(trim(specification_text)))
+    WHERE is_active = TRUE;
+
+CREATE INDEX IF NOT EXISTS idx_test_specifications_key
+    ON test_specifications (test_key, is_active);
+
 -- Method reception chose for this sample (blank allowed). Snapshot, not a live link.
 CREATE TABLE IF NOT EXISTS request_sample_test_methods (
     sample_id    INTEGER NOT NULL
@@ -496,6 +515,7 @@ CREATE TABLE IF NOT EXISTS sample_pending_tests (
                      REFERENCES request_samples(id) ON DELETE CASCADE,
     test_name        TEXT    NOT NULL,
     method_text      TEXT    NOT NULL DEFAULT '',
+    remark_text      TEXT    NOT NULL DEFAULT '',
     status           TEXT    NOT NULL DEFAULT 'pending_customization'
                      CHECK (status IN ('pending_customization', 'customized')),
     linked_test_key  TEXT,
@@ -548,6 +568,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_test_parameters_one_default
 
 CREATE INDEX IF NOT EXISTS idx_test_parameters_key
     ON test_parameters (test_key, is_active);
+
+-- Optional remark reception typed for this sample and test. Not a product default.
+CREATE TABLE IF NOT EXISTS request_sample_test_remarks (
+    sample_id    INTEGER NOT NULL
+                 REFERENCES request_samples(id) ON DELETE CASCADE,
+    test_key     TEXT    NOT NULL,
+    remark_text  TEXT    NOT NULL DEFAULT '',
+    PRIMARY KEY (sample_id, test_key)
+);
 
 -- Parameter name reception chose for this sample. Snapshot, not a live link.
 CREATE TABLE IF NOT EXISTS request_sample_test_parameters (

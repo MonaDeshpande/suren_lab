@@ -185,6 +185,9 @@ def rebuild_sample_df_from_apply_stack(
         )
         if i < len(preserved):
             prev = preserved[i]
+            renamed = _cell_text(prev.get("Name of sample")).strip()
+            if renamed:
+                row["Name of sample"] = renamed
             row["Code/batch no."] = _cell_text(prev.get("Code/batch no."))
             row["Sample qty."] = _cell_text(prev.get("Sample qty."))
         records.append(row)
@@ -287,43 +290,30 @@ def apply_pinned_package_to_intake(pkg) -> int:
             _seed_intake_row_from_package(sr_no, loaded)
     _reset_sample_editor(df)
     return len(stack)
-def _apply_stack_prefix_matches(stack: list[int]) -> bool:
-    """True when live table rows 1..len(stack) match the apply stack."""
-    from services.test_packages import get_package
+def _rebind_row_packages_from_stack(stack: list[int]) -> None:
+    """Point each applied row at its package without changing the report name or tests."""
+    for index, pkg_id in enumerate(stack):
+        st.session_state[f"intake_row_package_id_{index + 1}"] = int(pkg_id)
 
+
+def _apply_stack_prefix_matches(stack: list[int]) -> bool:
+    """True when the table still has a row for every applied package.
+
+    A renamed sample name is the report name. It does not detach the package.
+    """
     live = _current_sample_editor_df()
-    if len(live) < len(stack):
-        return False
-    for i, pkg_id in enumerate(stack):
-        sr = i + 1
-        expected_pin = int(pkg_id)
-        pin = st.session_state.get(f"intake_row_package_id_{sr}")
-        if pin is not None and int(pin) == expected_pin:
-            continue
-        pkg = get_package(expected_pin)
-        if pkg is None:
-            return False
-        row = live.iloc[i]
-        if (
-            _cell_text(row.get("Name of sample")).strip().lower()
-            != pkg.sample_product_name.strip().lower()
-        ):
-            return False
-    return True
+    return len(live) >= len(stack)
+
+
 def sync_sample_table_from_apply_stack() -> None:
     """Realign stack-driven rows; keep manual rows after the apply prefix."""
     stack = list(st.session_state.get(INTAKE_PACKAGE_APPLY_STACK_KEY, []))
     if not stack:
         return
-    live = _current_sample_editor_df()
-    if len(live) < len(stack):
-        preserved = live.to_dict(orient="records")
+    if not _apply_stack_prefix_matches(stack):
+        preserved = _current_sample_editor_df().to_dict(orient="records")
         _reset_sample_editor(rebuild_sample_df_from_apply_stack(stack, preserved))
-        return
-    if _apply_stack_prefix_matches(stack):
-        return
-    preserved = live.to_dict(orient="records")
-    _reset_sample_editor(rebuild_sample_df_from_apply_stack(stack, preserved))
+    _rebind_row_packages_from_stack(stack)
 def _sample_editor_df_for_render() -> pd.DataFrame:
     """Merge pending data_editor edits before passing data= to the widget."""
     base = _current_sample_editor_df()
@@ -735,10 +725,17 @@ def _sync_request_prefill(request: TestRequestData) -> None:
                 st.session_state[f"intake_parameter_{s.sr_no}_{parameter_key}"] = (
                     parameter_text or ""
                 )
+            for remark_key, remark_text in (
+                getattr(s, "chosen_remarks", None) or {}
+            ).items():
+                st.session_state[f"intake_remark_{s.sr_no}_{remark_key}"] = (
+                    remark_text or ""
+                )
             st.session_state[f"intake_named_tests_{s.sr_no}"] = [
                 {
                     "name": str((item or {}).get("name") or "").strip(),
                     "method": str((item or {}).get("method") or "").strip(),
+                    "remark": str((item or {}).get("remark") or "").strip(),
                 }
                 for item in (getattr(s, "named_pending_tests", None) or [])
                 if str((item or {}).get("name") or "").strip()

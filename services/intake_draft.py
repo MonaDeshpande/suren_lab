@@ -54,6 +54,26 @@ _SKIP_FIELDS = {
     "intake_apply_package",
 }
 
+# Button keys. Streamlit owns these and rejects a draft that writes them back.
+_READ_ONLY_PREFIXES = (
+    "intake_remove_test_",
+    "intake_restore_test_",
+    "intake_method_add_",
+    "intake_method_save_",
+    "intake_method_del_",
+    "intake_named_add_",
+    "intake_named_remove_",
+    "sample_row_up_",
+    "sample_row_down_",
+    "sample_row_remove_",
+)
+
+
+def _skip_session_key(name: str) -> bool:
+    if name in _SKIP_FIELDS:
+        return True
+    return name.startswith(_READ_ONLY_PREFIXES)
+
 _SAMPLE_TEXT = (
     "Name of sample",
     "Code/batch no.",
@@ -131,7 +151,7 @@ def intake_snapshot_from_session(session) -> dict[str, Any]:
     fields: dict[str, Any] = {}
     for key, value in _session_items(session):
         name = str(key)
-        if "password" in name.lower() or name in _SKIP_FIELDS:
+        if "password" in name.lower() or _skip_session_key(name):
             continue
         if name in {"sample_editor", "sample_editor_live", "sample_editor_widget"}:
             continue
@@ -152,7 +172,7 @@ def _row_has_content(row: dict) -> bool:
 
 
 def _field_has_content(key: str, value: Any) -> bool:
-    if key in _SKIP_FIELDS or key in {"sample_category_select"}:
+    if _skip_session_key(key) or key in {"sample_category_select"}:
         return False
     if value is None:
         return False
@@ -191,9 +211,27 @@ def session_has_intake_data(session) -> bool:
     return snapshot_has_content(intake_snapshot_from_session(session))
 
 
+def _is_stored_date_key(key: str) -> bool:
+    """Date boxes, including Best before, whose name does not contain 'date'."""
+    return "date" in key or key.startswith("f_best_before_")
+
+
+def date_from_session_value(value: Any) -> date | None:
+    """A saved YYYY-MM-DD string is a date. Blank or other text is empty."""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if _DATE_PREFIX.match(text):
+            return date.fromisoformat(text[:10])
+    return None
+
+
 def _restore_value(key: str, value: Any) -> Any:
-    if isinstance(value, str) and "date" in key and _DATE_PREFIX.match(value):
-        return date.fromisoformat(value[:10])
+    if _is_stored_date_key(key):
+        return date_from_session_value(value)
     return value
 
 
@@ -205,7 +243,7 @@ def apply_intake_snapshot(session, snapshot: dict) -> None:
     session["sample_editor_live"] = frame.copy()
     session.pop("sample_editor_widget", None)
     for key, value in (snapshot.get("fields") or {}).items():
-        if key in _SKIP_FIELDS:
+        if _skip_session_key(key):
             continue
         session[key] = _restore_value(key, value)
 

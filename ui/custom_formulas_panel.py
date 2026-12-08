@@ -105,6 +105,7 @@ _LAYOUT_HELP = (
     "Put placeholders in the cells that should change: {{W}}, {{RESULT}}, {{UNIT}}, {{NITROGEN}}, "
     "{{WORKED}}, or any input key such as {{BR_BLANK}}. "
     "The block is inserted after the previous test and those placeholders are replaced with the calculated values. "
+    "Yellow highlighted example text is replaced with the saved readings and the calculation. "
     "Tables keep the column widths from the Word file. Pictures in the file are not copied."
 )
 

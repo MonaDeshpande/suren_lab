@@ -7,6 +7,7 @@ from io import BytesIO
 
 from docx import Document
 from docx.oxml.ns import qn
+from docx.shared import Pt
 
 from services.customers import Customer
 from services.requests import SampleRow, TestRequestData
@@ -110,7 +111,10 @@ def _test_data_rows(doc: Document) -> list:
 def test_yellow_fields_filled_and_red_fields_blank():
     doc = _open(_request([_sample()]))
     text = "\n".join(p.text for p in doc.paragraphs)
-    assert "REVIEW FOR sauce" in text
+    assert "REVIEW FOR SAUCE" in text
+    title = next(p for p in doc.paragraphs if p.text.startswith("REVIEW FOR"))
+    assert title.runs[0].bold is True
+    assert title.runs[0].font.size == Pt(13)
     assert "jj" not in text
 
     sample_table = _table_containing(doc, "Sample Name")
@@ -139,7 +143,7 @@ def test_yellow_fields_filled_and_red_fields_blank():
     assert rows[0].cells[1].text == "Moisture"
     assert rows[0].cells[2].text == "Oven"
     assert rows[0].cells[3].text.strip() == ""
-    assert rows[1].cells[1].text == "Crude protein"
+    assert rows[1].cells[1].text == "Protein"
     assert rows[1].cells[2].text == "IS 7219"
     assert rows[1].cells[3].text.strip() == ""
     assert "Department Name: Instrument Section-1" in "\n".join(
@@ -157,6 +161,32 @@ def test_yellow_fields_filled_and_red_fields_blank():
     assert _highlights(doc) == []
 
 
+def test_client_sampling_prints_dashes():
+    doc = _open(
+        _request(
+            [
+                _sample(
+                    sampling_by_lab=False,
+                    sampling_date=date(2026, 7, 1),
+                    sampling_location="Plant gate",
+                    sampling_method="Grab",
+                )
+            ]
+        )
+    )
+    sample_table = _table_containing(doc, "Sample Name")
+    values: dict[str, str] = {}
+    for row in sample_table.rows:
+        cells = row.cells
+        values[cells[0].text.strip()] = cells[1].text.strip()
+        if len(cells) > 3:
+            values[cells[2].text.strip()] = cells[3].text.strip()
+    assert values["Date Sampling"] == "--"
+    assert values["Location of Sampling"] == "--"
+    assert values["Sampling Method"] == "--"
+    assert values["Sampling Done by Laboratory"] == "No"
+
+
 def test_test_table_row_count_matches_tests():
     keys = ["moisture", "protein", "total_fat", "total_ash_wet", "crude_fibre"]
     doc = _open(_request([_sample(test_keys=keys, chosen_parameters={}, chosen_methods={})]))
@@ -165,14 +195,43 @@ def test_test_table_row_count_matches_tests():
     assert all(row.cells[3].text.strip() == "" for row in _test_data_rows(doc))
 
 
+def test_remark_prints_only_when_reception_entered_one():
+    doc = _open(
+        _request(
+            [
+                _sample(
+                    chosen_remarks={"moisture": "Slightly sticky"},
+                    named_pending_tests=[
+                        {"name": "Custom sugar", "method": "HPLC", "remark": "Check colour"},
+                    ],
+                )
+            ]
+        )
+    )
+    rows = _test_data_rows(doc)
+    assert len(rows) == 3
+    assert rows[0].cells[1].text == "Moisture"
+    assert rows[0].cells[3].text == "Slightly sticky"
+    assert rows[1].cells[1].text == "Protein"
+    assert rows[1].cells[3].text.strip() == ""
+    assert rows[2].cells[1].text == "Custom sugar"
+    assert rows[2].cells[2].text == "HPLC"
+    assert rows[2].cells[3].text == "Check colour"
+
+
 def test_one_form_per_sample():
     second = _sample(sr_no=2, sample_name="pickle", test_keys=["moisture"])
     doc = _open(_request([_sample(), second]))
     titles = [p.text for p in doc.paragraphs if p.text.startswith("REVIEW FOR")]
-    assert titles == ["REVIEW FOR sauce", "REVIEW FOR pickle"]
-    breaks = 0
+    assert titles == ["REVIEW FOR SAUCE", "REVIEW FOR PICKLE"]
+    hard_breaks = 0
+    page_before = 0
     for paragraph in doc.element.body.iter(qn("w:p")):
         for br in paragraph.findall(".//" + qn("w:br")):
             if br.get(qn("w:type")) == "page":
-                breaks += 1
-    assert breaks >= 1
+                hard_breaks += 1
+        properties = paragraph.find(qn("w:pPr"))
+        if properties is not None and properties.find(qn("w:pageBreakBefore")) is not None:
+            page_before += 1
+    assert hard_breaks == 0
+    assert page_before == 1

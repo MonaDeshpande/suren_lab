@@ -24,6 +24,14 @@ class TestOfflineSignature:
             body_text += "\n" + "\n".join(
                 _cell_text(cell) for row in table.rows for cell in row.cells
             )
+        signature_tables = [
+            table for table in doc.tables if _is_protocol_end_signature_table(table)
+        ]
+        assert len(signature_tables) == 1
+        for paragraph in doc.paragraphs:
+            line = (paragraph.text or "").strip().lower()
+            assert not line.startswith("analysed by")
+            assert not line.startswith("analyzed by")
         assert "Analysed By" in body_text or "Analyzed By" in body_text
         assert "Checked By" in body_text
         assert "Technical Manager" in body_text
@@ -63,9 +71,21 @@ class TestOfflineSignature:
                         qn("w:tabs")
                     )
 
+        for row_index, row in enumerate(signature.rows):
+            assert _row_has_cant_split(row)
+            for cell in row.cells[:2]:
+                for paragraph in cell.paragraphs:
+                    if not (paragraph.text or "").strip():
+                        continue
+                    if row_index < len(signature.rows) - 1:
+                        assert _paragraph_has_keep_next(paragraph)
+                    else:
+                        assert not _paragraph_has_keep_next(paragraph)
+
         gap = signature._tbl.getprevious()
         assert gap is not None and gap.tag.endswith("p")
         assert not (Paragraph(gap, doc).text or "").strip()
+        assert not _paragraph_has_keep_next(Paragraph(gap, doc))
         before_gap = gap.getprevious()
         if before_gap is not None and before_gap.tag.endswith("p"):
             assert (Paragraph(before_gap, doc).text or "").strip()
@@ -171,3 +191,4 @@ class TestOfflineSignature:
         out = fill_protocol_docx_bytes(sample, _header(), results)
         doc = Document(io.BytesIO(out))
         self._assert_end_signatures(doc)
+        self._assert_standard_protocol_footer(doc)

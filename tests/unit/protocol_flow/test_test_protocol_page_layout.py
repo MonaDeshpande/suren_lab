@@ -128,8 +128,10 @@ class TestProtocolPageLayout:
         doc = Document(io.BytesIO(out))
         canonical_width, canonical_ind = _canonical_worksheet_outer_frame()
         t0 = doc.tables[0]
-        assert len(t0.rows) == 2
+        assert len(t0.rows) == 3
         assert _cell_text(t0.rows[0].cells[0]).startswith("Sample Name")
+        assert _cell_text(t0.rows[2].cells[0]).startswith("Sample Issued to")
+        assert _cell_text(t0.rows[2].cells[2]).startswith("Sample Issued by")
         assert _cell_text(doc.tables[1].rows[0].cells[0]).startswith("Sr")
         assert _table_tbl_ind(t0) == canonical_ind
         assert _table_grid_sum_twips(t0) == canonical_width

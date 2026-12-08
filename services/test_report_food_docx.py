@@ -3,14 +3,16 @@ services/test_report_food_docx.py
 ---------------------------------
 Fill reference food final report Word templates (values only; table geometry preserved).
 
-Primary template: reference/Food_Final_Report_Template.docx (with-logo + no-logo pages).
-Legacy fallback: Test Report Format.docx / (no logo).docx when unified file is missing.
+Primary template: reference/Food_Final_Report_Jaggery.docx.
+Yellow example text is replaced with the sample. Labels and column widths stay.
+Legacy fallback: Test Report Format.docx / (no logo).docx when the master is missing.
 """
 
 from __future__ import annotations
 
 import io
 import logging
+import re
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date
@@ -461,6 +463,312 @@ def _common_build_kwargs(
     )
 
 
+_YELLOW = "yellow"
+_META_FIELDS = {
+    "customer name & address": "customer_name_address",
+    "customer sample id": "customer_sample_id",
+    "batch no": "batch_no",
+    "lab code": "lab_code",
+    "date of sample receipt": "date_of_sample_receipt",
+    "sample name": "sample_name",
+    "sample drawn by": "sample_drawn_by",
+    "condition of sample": "condition_of_sample",
+    "test performance date": "test_performance_date",
+    "tests processed": "tests_processed",
+    "sample quantity": "sample_quantity",
+    "appearance": "appearance",
+    "date of sampling": "date_of_sampling",
+    "sampling done by": "sampling_done_by",
+    "location of sampling": "location_of_sampling",
+    "sampling method": "sampling_method",
+}
+_JAGGERY_RESULT_HEADER_ROWS = 2
+
+
+def _norm_label(text: str) -> str:
+    return " ".join((text or "").replace("\n", " ").split()).casefold().rstrip(".")
+
+
+def _run_is_yellow(run) -> bool:
+    r_pr = run._element.find(qn("w:rPr"))
+    if r_pr is None:
+        return False
+    highlight = r_pr.find(qn("w:highlight"))
+    if highlight is None:
+        return False
+    val = (highlight.get(qn("w:val")) or highlight.get("val") or "").lower()
+    return val == _YELLOW
+
+
+def _clear_yellow_mark(run) -> None:
+    r_pr = run._element.find(qn("w:rPr"))
+    if r_pr is None:
+        return
+    highlight = r_pr.find(qn("w:highlight"))
+    if highlight is None:
+        return
+    val = (highlight.get(qn("w:val")) or highlight.get("val") or "").lower()
+    if val == _YELLOW:
+        r_pr.remove(highlight)
+
+
+def _set_run_text(run, text: str) -> None:
+    text = text or ""
+    run_el = run._element
+    for child in list(run_el):
+        if child.tag != qn("w:rPr"):
+            run_el.remove(child)
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        if index:
+            run_el.append(OxmlElement("w:br"))
+        node = OxmlElement("w:t")
+        if line[:1].isspace() or (line and line[-1].isspace()):
+            node.set(qn("xml:space"), "preserve")
+        node.text = line
+        run_el.append(node)
+    _clear_yellow_mark(run)
+
+
+def _yellow_groups(paragraph) -> list[list]:
+    groups: list[list] = []
+    current: list = []
+    for run in paragraph.runs:
+        if _run_is_yellow(run):
+            current.append(run)
+        elif current:
+            groups.append(current)
+            current = []
+    if current:
+        groups.append(current)
+    return groups
+
+
+def _replace_yellow_group(group: list, value: str) -> None:
+    if not group:
+        return
+    _set_run_text(group[0], value)
+    for run in group[1:]:
+        _set_run_text(run, "")
+
+
+def _replace_yellow_value(cell, value: str) -> bool:
+    """Write *value* into yellow runs. One line per paragraph when the cell has several."""
+    groups: list[list] = []
+    parents: list = []
+    for paragraph in cell.paragraphs:
+        for group in _yellow_groups(paragraph):
+            groups.append(group)
+            parents.append(paragraph._element)
+    if not groups:
+        return False
+    lines = (value or "").split("\n")
+    several_paragraphs = len({id(parent) for parent in parents}) > 1
+    if several_paragraphs and len(lines) > 1:
+        for index, group in enumerate(groups):
+            if index < len(lines) - 1:
+                piece = lines[index]
+            elif index == len(groups) - 1:
+                piece = "\n".join(lines[index:])
+            else:
+                piece = ""
+            _replace_yellow_group(group, piece)
+        return True
+    _replace_yellow_group(groups[0], value or "")
+    for group in groups[1:]:
+        _replace_yellow_group(group, "")
+    return True
+
+
+def _clear_paragraph_runs(paragraph) -> None:
+    for run in paragraph.runs:
+        _set_run_text(run, "")
+
+
+def _fill_jaggery_identity(doc: Document, data: TestReportData, *, with_logo: bool) -> None:
+    for paragraph in doc.paragraphs:
+        text = paragraph.text or ""
+        if text.strip().startswith("ULR No"):
+            if with_logo:
+                groups = _yellow_groups(paragraph)
+                if groups:
+                    _replace_yellow_group(groups[0], data.ulr_no or "")
+                    for group in groups[1:]:
+                        _replace_yellow_group(group, "")
+                elif data.ulr_no:
+                    set_paragraph_text(paragraph, f"ULR No: {data.ulr_no}")
+            else:
+                _clear_paragraph_runs(paragraph)
+            continue
+        if text.startswith("Date:") and "Report No:" in text:
+            groups = _yellow_groups(paragraph)
+            if len(groups) >= 1:
+                _replace_yellow_group(groups[0], str(data.report_date or "--/--/----"))
+            if len(groups) >= 2:
+                _replace_yellow_group(groups[1], str(data.report_no or ""))
+            return
+
+
+def _fill_labeled_value(row, label_index: int, value_index: int, data: TestReportData) -> None:
+    if value_index >= len(row.cells):
+        return
+    if row.cells[value_index]._tc is row.cells[0]._tc and value_index != 0:
+        return
+    if label_index != value_index and row.cells[value_index]._tc is row.cells[label_index]._tc:
+        return
+    field = _META_FIELDS.get(_norm_label(row.cells[label_index].text))
+    if not field:
+        return
+    value = str(getattr(data, field, "") or "")
+    cell = row.cells[value_index]
+    if _replace_yellow_value(cell, value):
+        return
+    if field == "location_of_sampling":
+        set_cell_text(cell, value)
+
+
+def _fill_jaggery_metadata(table, data: TestReportData) -> None:
+    for row in table.rows:
+        _fill_labeled_value(row, 0, 1, data)
+        if len(row.cells) >= 4:
+            _fill_labeled_value(row, 2, 3, data)
+
+
+def _remark_text(data: TestReportData) -> str:
+    body = (data.remark_text or "").strip()
+    if body.lower().startswith("remark:"):
+        body = body[7:].lstrip()
+    return f"Remark: {body}" if body else "Remark:"
+
+
+def _fill_jaggery_results(table, data: TestReportData) -> None:
+    if len(table.rows) <= _JAGGERY_RESULT_HEADER_ROWS:
+        return
+    first = _JAGGERY_RESULT_HEADER_ROWS
+    needed = len(data.rows)
+    while len(table.rows) - 1 - first < needed:
+        insert_table_row_before(table, len(table.rows) - 1, first)
+    remark_index = len(table.rows) - 1
+    extra = first + needed
+    if extra < remark_index:
+        delete_table_rows_range(table, extra, remark_index)
+    for index, row in enumerate(data.rows):
+        cells = table.rows[first + index].cells
+        values = [
+            str(row.sr_no),
+            row.test_name,
+            row.result,
+            row.specification,
+            row.method,
+        ]
+        seen: set[int] = set()
+        for cell, value in zip(cells, values):
+            if id(cell._tc) in seen:
+                continue
+            seen.add(id(cell._tc))
+            if not _replace_yellow_value(cell, value):
+                set_cell_text(cell, value)
+    remark = _remark_text(data)
+    seen = set()
+    for cell in table.rows[len(table.rows) - 1].cells:
+        if id(cell._tc) in seen:
+            continue
+        seen.add(id(cell._tc))
+        if _replace_yellow_value(cell, remark):
+            continue
+        if (cell.text or "").strip().lower().startswith("remark"):
+            set_cell_text(cell, remark)
+
+
+def _fill_jaggery_signatures(doc: Document, data: TestReportData) -> None:
+    for paragraph in doc.paragraphs:
+        if "checked by:" not in (paragraph.text or "").lower():
+            continue
+        named = False
+        for run in paragraph.runs:
+            if (
+                not named
+                and run.text.strip()
+                and "checked by" not in run.text.lower()
+                and "\t" not in run.text
+            ):
+                _set_run_text(run, data.authorized_signatory or "")
+                named = True
+            if "checked by" in run.text.lower():
+                _set_run_text(
+                    run,
+                    re.sub(
+                        r"(?i)(checked by:\s*)(.*)$",
+                        lambda match: match.group(1) + (data.checked_by or ""),
+                        run.text,
+                    ),
+                )
+
+
+def _fill_jaggery_page(doc: Document, data: TestReportData, *, with_logo: bool) -> None:
+    _fill_jaggery_identity(doc, data, with_logo=with_logo)
+    if doc.tables:
+        _fill_jaggery_metadata(doc.tables[0], data)
+    if len(doc.tables) > 1:
+        _fill_jaggery_results(doc.tables[1], data)
+    _fill_jaggery_signatures(doc, data)
+
+
+def _append_report_page(dst: Document, src: Document) -> None:
+    """Add *src* as the next page. The new section keeps the letterhead link."""
+    from docx.enum.section import WD_SECTION
+
+    dst.add_section(WD_SECTION.NEW_PAGE)
+    body = dst.element.body
+    for child in list(src.element.body):
+        if child.tag == qn("w:sectPr"):
+            continue
+        body.insert(-1, deepcopy(child))
+
+
+def _fill_jaggery_food_report(
+    template_path,
+    sample: SampleRecord,
+    header: ProtocolHeader,
+    results: list[TestResultRow],
+    **kwargs,
+) -> bytes:
+    logo_keys = logo_test_keys(sample)
+    no_logo_keys = no_logo_test_keys(sample)
+    if not logo_keys and not no_logo_keys:
+        logo_keys = set(sample.selected_test_keys())
+    included_test_keys = kwargs.get("included_test_keys")
+    if included_test_keys is not None:
+        logo_keys = restrict_report_keys(logo_keys, included_test_keys)
+        no_logo_keys = restrict_report_keys(no_logo_keys, included_test_keys)
+    include_with = bool(logo_keys)
+    include_no = bool(no_logo_keys)
+    build_kw = _common_build_kwargs(sample, header, results, **kwargs)
+
+    def _page(*, with_logo: bool, row_filter: set[str]) -> Document:
+        page = load_template(template_path)
+        data = build_test_report_data(
+            **build_kw,
+            row_filter=row_filter,
+            with_logo=with_logo,
+        )
+        _fill_jaggery_page(page, data, with_logo=with_logo)
+        return page
+
+    if include_no and not include_with:
+        doc = _page(with_logo=False, row_filter=set(no_logo_keys))
+    else:
+        doc = _page(with_logo=True, row_filter=set(logo_keys))
+        if include_with and include_no:
+            other = _page(with_logo=False, row_filter=set(no_logo_keys))
+            _append_report_page(doc, other)
+
+    finalize_docx_document(doc, set_qsf=True)
+    out = io.BytesIO()
+    doc.save(out)
+    return out.getvalue()
+
+
 def _fill_unified_food_test_report_docx_bytes(
     sample: SampleRecord,
     header: ProtocolHeader,
@@ -471,6 +779,10 @@ def _fill_unified_food_test_report_docx_bytes(
     if not template_path.exists():
         raise FileNotFoundError(
             f"Food final report template missing: {template_path}"
+        )
+    if len(load_template(template_path).tables) < 4:
+        return _fill_jaggery_food_report(
+            template_path, sample, header, results, **kwargs
         )
 
     logo_keys = logo_test_keys(sample)

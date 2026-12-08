@@ -452,11 +452,13 @@ def _keys_for_formulas(
     return keys
 def _conducted_keys(results: list[TestResultRow]) -> set[str]:
     """Tests the analyst actually saved (result and/or worksheet inputs)."""
+    from services.protocol_store import result_is_complete_for_protocol, result_is_skipped
+
     keys: set[str] = set()
     for row in results:
-        has_value = bool((row.result_value or "").strip())
-        has_inputs = any(str(v).strip() for v in (row.inputs or {}).values())
-        if has_value or has_inputs:
+        if result_is_skipped(row):
+            continue
+        if result_is_complete_for_protocol(row):
             keys.add(row.test_key)
     return keys
 
@@ -484,12 +486,29 @@ def _filter_results_for_protocol(
     """
     from services.protocols.test_catalog import CATEGORY_FOOD, normalize_category
 
-    conducted = _conducted_keys(results)
+    from services.protocol_store import result_is_skipped
+
+    active = [row for row in results if not result_is_skipped(row)]
+    conducted = _conducted_keys(active)
     if normalize_category(sample.category) == CATEGORY_FOOD:
-        included = _protocol_included_keys(sample, results)
-        filtered = [r for r in results if r.test_key in included]
+        from services.protocols.test_catalog import (
+            catalog_keys_for_category,
+            work_test_keys,
+        )
+
+        selected = sample.selected_test_keys()
+        if not selected:
+            included = conducted
+        else:
+            # Working tests (moisture, invert, reducing for sucrose) stay on the
+            # observation pages. The page-1 summary still uses the request only.
+            work = set(
+                work_test_keys(selected, catalog_keys_for_category(sample.category))
+            )
+            included = conducted & work
+        filtered = [r for r in active if r.test_key in included]
         return filtered, included
-    return list(results), conducted
+    return list(active), conducted
 def _delete_table(table) -> None:
     tbl = table._tbl
     parent = tbl.getparent()
@@ -516,7 +535,8 @@ def _summary_rows_for_protocol(
     if not app_text:
         app_text = (header.appearance_text or "").strip()
     if app_text:
-        rows.append(("1", "Appearance", "", app_text, ""))
+        # Method is the wide column; the description wraps if it sits under Result.
+        rows.append(("1", "Appearance", app_text, "", ""))
 
     order = catalog_keys_for_category(sample.category)
     sr = len(rows)

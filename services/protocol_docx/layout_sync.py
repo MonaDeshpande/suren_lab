@@ -17,8 +17,17 @@ def _nutrition_reference_tables() -> tuple[Document, Any, Any, Any, Any | None]:
     """Load Basic Nutrition template tables used for width normalization."""
     ref = Document(str(NUTRITION_TEMPLATE_PATH))
     header_ref = None
-    if ref.sections[0].header.tables:
+    if len(ref.sections) > 0 and ref.sections[0].header.tables:
         header_ref = ref.sections[0].header.tables[0]
+    # Sample info, page-1 summary, and the first worksheet grid.
+    required = (0, 1, 3)
+    count = len(ref.tables)
+    missing = next((index for index in required if index >= count), None)
+    if missing is not None:
+        raise IndexError(
+            f"{NUTRITION_TEMPLATE_PATH.name} has {count} body table(s); "
+            f"protocol layout needs table index {missing}."
+        )
     return ref, ref.tables[0], ref.tables[1], ref.tables[3], header_ref
 def _worksheet_third_column_header(table) -> str:
     """Return Unit or Readings for the third worksheet header cell."""
@@ -35,6 +44,36 @@ def _worksheet_third_column_header(table) -> str:
         if c2 in BARE_UNIT_PLACEHOLDERS and not c1.endswith(c2):
             return "Unit"
     return "Readings"
+def _right_align_food_worksheet_readings(doc: Document) -> None:
+    """Right-align filled food worksheet Readings cells. Water stays centered."""
+    from services.docx_layout import set_cell_paragraph_alignment
+
+    for table in doc.tables:
+        if not _is_worksheet_table(table) or not table.rows:
+            continue
+        if _is_result_only_worksheet_table(table):
+            continue
+        hdr0 = (table.rows[0].cells[0].text or "").strip().lower()
+        ncol = len(table.rows[0].cells)
+        if "description" in hdr0 and ncol >= 2:
+            reading_cols = [1] + ([2] if ncol >= 3 else [])
+        elif hdr0.startswith("sr") and ncol >= 3:
+            reading_cols = [2]
+        else:
+            continue
+        for row in table.rows[1:]:
+            if not row.cells:
+                continue
+            description_tc = row.cells[0]._tc
+            for col in reading_cols:
+                if col >= len(row.cells):
+                    continue
+                cell = row.cells[col]
+                if cell._tc is description_tc:
+                    continue
+                if not (cell.text or "").strip():
+                    continue
+                set_cell_paragraph_alignment(cell, WD_ALIGN_PARAGRAPH.RIGHT)
 def _normalize_food_worksheet_headers(doc: Document, sample: SampleRecord) -> None:
     """Label worksheet header rows (Description | Readings | Readings/Unit)."""
     if normalize_category(sample.category) == CATEGORY_WATER:
@@ -373,6 +412,9 @@ def _is_observation_section_title_line(first_line: str) -> bool:
         return False
     if len(raw) > 80 and ("=" in raw or "×" in raw or " x " in lower):
         return False
+    # A worked line is part of the box. "6. Carbohydrate =" stays a title.
+    if not SECTION_TITLE_NUM_RE.match(raw) and _is_unnumbered_calculation(raw):
+        return False
     base = _strip_section_title_number(raw).strip().rstrip(":=").strip()
     if not base:
         return False
@@ -382,6 +424,16 @@ def _is_observation_section_title_line(first_line: str) -> bool:
             return True
         return len(raw) <= 40
     return any(head.startswith(k) for k in _OBSERVATION_SECTION_KEYWORDS)
+
+
+def _is_unnumbered_calculation(raw: str) -> bool:
+    """True for a formula caption or a worked line, not a test name."""
+    lower = raw.lower()
+    if "×" in raw or "÷" in raw or " x " in lower or " / " in raw:
+        return True
+    return "%" in raw and "=" in raw
+
+
 def _water_template_summary_column_widths() -> list[int]:
     if not WATER_TEMPLATE_PATH.exists():
         return []

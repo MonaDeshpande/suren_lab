@@ -23,14 +23,12 @@ class TestParameter:
 
 
 def format_test_with_parameter(name: str, parameter: str, method: str = "") -> str:
-    """CTR line: parameter in front of the test, method after it."""
-    title = (name or "").strip()
-    param = (parameter or "").strip()
-    if param and title:
-        title = f"{param} — {title}"
-    elif param:
-        title = param
-    return format_test_with_method(title, method)
+    """CTR line is the test name and method. The parameter is not part of that name.
+
+    Review of Request prints the test name in the Parameters column and the method in Methods.
+    """
+    del parameter
+    return format_test_with_method((name or "").strip(), method)
 
 
 def parameter_change_message(

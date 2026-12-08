@@ -71,6 +71,18 @@ WATER_SUMMARY_ROWS: dict[int, str] = {
     11: "turbidity",
 }
 
+# These tests no longer share a Fehling worksheet. Their template tables are
+# always removed; each test is inserted from its uploaded Word layout.
+FOOD_SUGAR_TEMPLATE_KEYS = frozenset(
+    {
+        "added_sugar",
+        "total_sugar",
+        "invert_sugar",
+        "reducing_sugar",
+        "sucrose",
+    }
+)
+
 FOOD_PRUNE_BLOCKS: list[tuple[list[int], list[str], list[str]]] = [
     ([2], ["appearance"], ["APPEARANCE"]),
     ([3], ["moisture"], ["MOISTURE"]),

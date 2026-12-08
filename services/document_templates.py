@@ -93,7 +93,14 @@ else:
 FINAL_REPORT_HEADER_FOOTER_PATH = REFERENCE / "final_report_header_footer_template.docx"
 
 # --- Formats 3 & 4: Final test reports (with logo / without logo) ---
-FOOD_FINAL_REPORT_TEMPLATE_PATH = REFERENCE / "Food_Final_Report_Template.docx"
+# Jaggery chemical report is the food master. The previous two-page file stays
+# on disk when Word has it open, and is not used while this copy exists.
+FOOD_JAGGERY_REPORT_PATH = REFERENCE / "Food_Final_Report_Jaggery.docx"
+FOOD_FINAL_REPORT_TEMPLATE_PATH = (
+    FOOD_JAGGERY_REPORT_PATH
+    if FOOD_JAGGERY_REPORT_PATH.exists()
+    else REFERENCE / "Food_Final_Report_Template.docx"
+)
 # Legacy split templates (superseded when Food_Final_Report_Template.docx exists).
 FOOD_REPORT_WITH_LOGO_PATH = REFERENCE / "Test Report Format.docx"
 FOOD_REPORT_WITHOUT_LOGO_PATH = REFERENCE / "Test Report Format (no logo).docx"
@@ -114,7 +121,9 @@ else:
 
 
 def food_final_report_template_path() -> Path:
-    """Single Word master for food chemical final reports (with- and without-logo pages)."""
+    """Word master for food chemical final reports (jaggery layout, one page)."""
+    if FOOD_JAGGERY_REPORT_PATH.exists():
+        return FOOD_JAGGERY_REPORT_PATH
     if FOOD_FINAL_REPORT_TEMPLATE_PATH.exists():
         return FOOD_FINAL_REPORT_TEMPLATE_PATH
     return FOOD_REPORT_WITH_LOGO_PATH

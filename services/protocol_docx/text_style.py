@@ -731,6 +731,47 @@ def _promote_inline_worksheet_section_titles(
             test_key, test_key.replace("_", " ").title()
         )
         _set_cell(row_label_cell, row_label)
+_WORKSHEET_SECTION_TITLES: dict[str, str] = {
+    "total_ash": "Total ash:",
+    "invert_sugar": "Sugar:",
+    "reducing_sugar": "Sugar:",
+    "sucrose": "Sugar:",
+    "sulphated_ash": "Sulphated ash:",
+    "sulphur_dioxide": "Sulphur dioxide:",
+}
+def _worksheet_section_title_for_keys(keys: list[str]) -> str | None:
+    for key in keys:
+        title = _WORKSHEET_SECTION_TITLES.get(key)
+        if title:
+            return title
+    return None
+def _ensure_missing_worksheet_section_titles(
+    doc: Document,
+    conducted: set[str],
+) -> None:
+    """Add a heading above conducted worksheets the template left untitled.
+
+    Call before worksheet prune, while FOOD_PRUNE_BLOCKS indexes still match
+    the template. Added Color is promoted separately from its result cell.
+    """
+    tables = list(doc.tables)
+    for indices, keys, title_patterns in FOOD_PRUNE_BLOCKS:
+        if not conducted.intersection(keys):
+            continue
+        if "added_color" in keys:
+            continue
+        title = _worksheet_section_title_for_keys(keys)
+        if not title or not indices:
+            continue
+        idx = indices[-1]
+        if idx >= len(tables):
+            continue
+        table = tables[idx]
+        if _section_title_paragraph_before_table(doc, table, title_patterns):
+            continue
+        if _section_title_paragraph_for_table(doc, table) is not None:
+            continue
+        _insert_paragraph_before(doc, table._tbl, title)
 def _is_repeat_protocol_header_table(table) -> bool:
     if len(table.rows) != 1:
         return False

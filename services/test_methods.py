@@ -207,13 +207,14 @@ def clean_named_tests(named_tests: list[dict] | None) -> list[dict[str, str]]:
     for item in named_tests or []:
         name = str((item or {}).get("name") or "").strip()
         method = str((item or {}).get("method") or "").strip()
+        remark = str((item or {}).get("remark") or "").strip()
         if not name:
             continue
         marker = name.lower()
         if marker in seen:
             continue
         seen.add(marker)
-        cleaned.append({"name": name, "method": method})
+        cleaned.append({"name": name, "method": method, "remark": remark})
     return cleaned
 
 
@@ -270,21 +271,23 @@ def persist_sample_registration(
                 """
                 UPDATE sample_pending_tests
                    SET test_name = %s,
-                       method_text = %s
+                       method_text = %s,
+                       remark_text = %s
                  WHERE id = %s
                    AND status = 'pending_customization'
                 """,
-                (item["name"], item["method"], pending_id),
+                (item["name"], item["method"], item.get("remark") or "", pending_id),
             )
             keep_ids.add(pending_id)
             continue
         cur.execute(
             """
-            INSERT INTO sample_pending_tests (sample_id, test_name, method_text)
-            VALUES (%s, %s, %s)
+            INSERT INTO sample_pending_tests
+                (sample_id, test_name, method_text, remark_text)
+            VALUES (%s, %s, %s, %s)
             RETURNING id
             """,
-            (sample_id, item["name"], item["method"]),
+            (sample_id, item["name"], item["method"], item.get("remark") or ""),
         )
         pending_id = int(cur.fetchone()[0])
         keep_ids.add(pending_id)
@@ -347,7 +350,7 @@ def attach_to_samples(samples: list[Any]) -> None:
             method_rows = cur.fetchall()
             cur.execute(
                 """
-                SELECT sample_id, test_name, method_text
+                SELECT sample_id, test_name, method_text, remark_text
                   FROM sample_pending_tests
                  WHERE sample_id = ANY(%s)
                    AND status = 'pending_customization'
@@ -360,9 +363,13 @@ def attach_to_samples(samples: list[Any]) -> None:
     for sample_id, test_key, method_text in method_rows:
         by_sample.setdefault(int(sample_id), {})[str(test_key)] = str(method_text or "")
     pending: dict[int, list[dict[str, str]]] = {}
-    for sample_id, test_name, method_text in pending_rows:
+    for sample_id, test_name, method_text, remark_text in pending_rows:
         pending.setdefault(int(sample_id), []).append(
-            {"name": str(test_name or "").strip(), "method": str(method_text or "").strip()}
+            {
+                "name": str(test_name or "").strip(),
+                "method": str(method_text or "").strip(),
+                "remark": str(remark_text or "").strip(),
+            }
         )
     for sample in samples:
         sid = getattr(sample, "id", None)
@@ -406,7 +413,7 @@ def methods_for_sample(sample_id: int) -> dict[str, str]:
 
 def list_pending_tests(sample_id: int) -> list[dict[str, Any]]:
     sql = """
-        SELECT id, test_name, method_text, status, linked_test_key
+        SELECT id, test_name, method_text, status, linked_test_key, remark_text
           FROM sample_pending_tests
          WHERE sample_id = %s
          ORDER BY id
@@ -422,6 +429,7 @@ def list_pending_tests(sample_id: int) -> list[dict[str, Any]]:
             "method": str(row[2] or "").strip(),
             "status": str(row[3] or ""),
             "linked_test_key": str(row[4] or "").strip(),
+            "remark": str(row[5] or "").strip() if len(row) > 5 else "",
         }
         for row in rows
     ]
@@ -511,6 +519,11 @@ def _result_is_saved(cur, sample_id: int, test_key: str) -> bool:
     except json.JSONDecodeError:
         return bool(str(raw).strip())
     if isinstance(parsed, dict):
+        flag = parsed.get("skipped")
+        if flag is True or (
+            isinstance(flag, str) and flag.strip().lower() in {"true", "yes", "1"}
+        ):
+            return True
         return any(str(value).strip() for value in parsed.values())
     return bool(parsed)
 
@@ -596,7 +609,7 @@ def link_pending_test(pending_id: int, test_key: str) -> str:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT sample_id, test_name, method_text, status
+                SELECT sample_id, test_name, method_text, status, remark_text
                   FROM sample_pending_tests
                  WHERE id = %s
                 """,
@@ -608,6 +621,7 @@ def link_pending_test(pending_id: int, test_key: str) -> str:
             sample_id = int(row[0])
             test_name = str(row[1] or "").strip()
             method_text = str(row[2] or "").strip()
+            remark_text = str(row[4] or "").strip() if len(row) > 4 else ""
             if str(row[3] or "") == "customized":
                 return test_name
             cur.execute(
@@ -629,6 +643,17 @@ def link_pending_test(pending_id: int, test_key: str) -> str:
                         SET method_text = EXCLUDED.method_text
                     """,
                     (sample_id, key, method_text),
+                )
+            if remark_text:
+                cur.execute(
+                    """
+                    INSERT INTO request_sample_test_remarks
+                        (sample_id, test_key, remark_text)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (sample_id, test_key) DO UPDATE
+                        SET remark_text = EXCLUDED.remark_text
+                    """,
+                    (sample_id, key, remark_text),
                 )
             _append_test_key_to_sample(cur, sample_id, key, test_name)
             cur.execute(
