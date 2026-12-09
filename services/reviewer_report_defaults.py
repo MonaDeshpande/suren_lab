@@ -36,7 +36,7 @@ def default_customer_sample_id_for_report(sample: SampleRecord) -> str:
     if cat == CATEGORY_WATER:
         return (sample.parameters or "").strip() or "Drinking Water"
     if cat == CATEGORY_MICRO:
-        return (sample.parameters or "").strip() or (sample.sample_name or "")
+        return (sample.sample_name or "").strip()
     return (sample.parameters or "").strip() or (sample.sample_name or "")
 
 

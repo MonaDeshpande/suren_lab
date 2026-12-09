@@ -250,14 +250,13 @@ def _resolve_sample_tests(
         names = [TEST_CATALOG[k].name for k in keys]
         tests_to_perform = ", ".join(names)
         if cat == CATEGORY_WATER:
-            from services.water_parameters import WATER_PARAMETER_POTABILITY
-
-            parameters_display = (sample.parameters or "").strip() or WATER_PARAMETER_POTABILITY
+            parameters_display = (sample.parameters or "").strip()
             return keys, parameters_display, tests_to_perform, None, None, None
-        if cat != CATEGORY_MICRO:
-            typed = (sample.parameters or "").strip()
-            if typed:
-                return keys, typed, tests_to_perform, None, None, None
+        typed = (sample.parameters or "").strip()
+        if cat == CATEGORY_MICRO:
+            return keys, typed, tests_to_perform, None, None, None
+        if typed:
+            return keys, typed, tests_to_perform, None, None, None
         return keys, tests_to_perform, tests_to_perform, None, None, None
     params = (sample.parameters or "").strip()
     return [], params, params, None, None, None
@@ -270,8 +269,7 @@ def _sync_reception_protocol_headers(
     from services.parameter_master import remember_custom_parameter
 
     for sample in samples:
-        if normalize_category(sample.category) != CATEGORY_MICRO:
-            sample.parameters = remember_custom_parameter(sample.parameters)
+        sample.parameters = remember_custom_parameter(sample.parameters)
         if sample.id is None:
             continue
         provided_appearance = (getattr(sample, "appearance", "") or "").strip()

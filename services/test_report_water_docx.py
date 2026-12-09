@@ -1060,9 +1060,16 @@ def _strip_yellow_highlights(doc: Document) -> None:
                 parent.remove(highlight)
 
 
+_SECTION_BANNER_LABELS = frozenset(
+    {"chemical test", "physical test", "microbiological test"}
+)
+
+
 def _test_key_for_name(name: str) -> str | None:
     text = _norm_label(name).replace("°", "")
-    if text.startswith("ph"):
+    if text in _SECTION_BANNER_LABELS:
+        return None
+    if text == "ph" or text.startswith("ph ") or text.startswith("ph at"):
         return "ph"
     if "dissolved" in text or "(tds)" in text or text.startswith("tds"):
         return "tds"
@@ -1264,6 +1271,8 @@ def _fill_blank_result_table(
                 _clear_cell_yellow(cell)
             continue
         if len(cells) < 3:
+            continue
+        if _norm_label(cells[0].text) in _SECTION_BANNER_LABELS:
             continue
         key = _test_key_for_name(cells[1].text)
         if not key:

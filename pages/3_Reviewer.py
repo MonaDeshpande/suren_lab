@@ -90,6 +90,7 @@ from services.micro_report_catalog import (  # noqa: E402
     spec_for_key,
 )
 from services.reviewer_report_defaults import (  # noqa: E402
+    default_customer_sample_id_for_report,
     default_reviewer_report_fields,
 )
 from services.ulr import (  # noqa: E402
@@ -385,6 +386,47 @@ def main() -> None:
     header = get_protocol_header(selected.id)
     results = list_results(selected.id)
 
+    if normalize_category(selected.category) == CATEGORY_WATER:
+        from services.water_report_catalog import water_section_completion
+
+        chem_missing, _chem_done, micro_missing, micro_done = water_section_completion(
+            selected.selected_test_keys(), results
+        )
+        chem_asked = [
+            key
+            for key in selected.selected_test_keys()
+            if key
+            not in {"water_total_coliform", "water_e_coli", "calcium_caco3"}
+        ]
+        micro_asked = [
+            key
+            for key in selected.selected_test_keys()
+            if key in {"water_total_coliform", "water_e_coli"}
+        ]
+        c1, c2 = st.columns(2)
+        with c1:
+            if not chem_asked:
+                st.info("Chemical tests: not requested on this sample.")
+            elif chem_missing:
+                st.warning(
+                    "Chemical tests: not completed. Still open: "
+                    + ", ".join(chem_missing)
+                )
+            else:
+                st.success("Chemical tests: completed.")
+        with c2:
+            if not micro_asked:
+                st.info("Microbiological report: not requested on this sample.")
+            elif micro_missing:
+                st.warning(
+                    "Microbiological report: not completed. Still open: "
+                    + ", ".join(micro_missing)
+                )
+            elif micro_done:
+                st.success("Microbiological report: completed.")
+            else:
+                st.info("Microbiological report: not requested on this sample.")
+
     if header is None:
         st.warning("No protocol header saved yet.")
     else:
@@ -575,7 +617,12 @@ def main() -> None:
             set_widget_default(
                 "customer_sid",
                 code,
-                (selected.parameters or "").strip() or (selected.sample_name or ""),
+                default_customer_sample_id_for_report(selected),
+            )
+            set_widget_default(
+                "tests_processed",
+                code,
+                (selected.parameters or "").strip(),
             )
             set_widget_default("auth_signatory", code, default_authorized_signatory(report_settings))
             set_widget_default("checked_by", code, default_checked_by_analysts(selected))
@@ -627,6 +674,14 @@ def main() -> None:
             st.text_input("Customer Sample ID", key=customer_sid_key)
         with m2:
             st.text_input("Report No", key=report_no_key)
+        st.text_input(
+            "Tests processed (optional)",
+            key=tests_key,
+            help=(
+                "Printed on the final report. Leave blank to use the Parameters "
+                "text from reception (for example FSSAI or FSSAI + Sugar)."
+            ),
+        )
 
         specs_df = _prepare_specs(code)
         micro_by_key = {r.test_key: (r.result_value or "") for r in results}

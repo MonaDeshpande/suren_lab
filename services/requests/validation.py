@@ -103,14 +103,16 @@ def validate_request(data: TestRequestData) -> list[str]:
                 if not (s.sample_name or "").strip():
                     pass  # name error handled above
                 else:
-                    from services.test_packages import (
-                        CTR_PARAMETER_OPTIONS,
-                        is_other_parameters_label,
-                    )
+                    from services.test_packages import is_other_parameters_label
 
                     params_select = (s.parameters_select or "").strip()
-                    if not params_select and (s.parameters or "").strip() in CTR_PARAMETER_OPTIONS:
-                        params_select = (s.parameters or "").strip()
+                    stored = (s.parameters or "").strip()
+                    if (
+                        not params_select
+                        and stored
+                        and not is_other_parameters_label(stored)
+                    ):
+                        params_select = stored
                     if is_other_parameters_label(params_select):
                         if not (s.parameters or "").strip():
                             errors.append(

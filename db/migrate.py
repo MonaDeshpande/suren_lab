@@ -63,6 +63,7 @@ _MIGRATION_FILES = (
     "migrate_report_reference.sql",
     "migrate_custom_formula_prior_inputs.sql",
     "migrate_parameter_master.sql",
+    "migrate_parameter_master_builtins.sql",
     "migrate_test_methods.sql",
     "migrate_formula_layouts.sql",
     "migrate_reception_sample_fields.sql",

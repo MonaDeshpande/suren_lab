@@ -1,10 +1,10 @@
 """
 services/test_report_micro_docx.py
 ----------------------------------
-Fill reference micro final report Word templates (values only when using
-Micro Test Report_template.docx).
+Fill the micro final report from reference/Micro reference customised.docx.
 
-Layout (margins, row heights, fonts) is taken from the reference template.
+Only yellow-highlighted runs are replaced. Labels, signatures, disclaimer,
+header, and footer stay as they are in that Word file.
 """
 
 from __future__ import annotations
@@ -14,6 +14,9 @@ import logging
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Optional
+
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 
 from services.document_templates import (
     MICRO_FINAL_REPORT_TEMPLATE_PATH,
@@ -56,6 +59,24 @@ from services.samples import (
 logger = logging.getLogger(__name__)
 
 BLANK_FIELD = "--"
+_YELLOW = "yellow"
+_META_FIELDS = {
+    "customer name & address": "customer_name_address",
+    "customer sample id": "customer_sample_id",
+    "batch no": "batch_no",
+    "lab code": "lab_code",
+    "date of sample receipt": "date_of_receipt",
+    "sample name": "sample_name",
+    "sample drawn by": "sample_drawn_by",
+    "condition of sample": "condition",
+    "test performance date": "performance_date",
+    "tests processed": "tests_processed",
+    "sample quantity": "quantity",
+    "appearance": "appearance",
+    "date of sampling": "date_of_sampling",
+    "sampling done by": "sampling_done_by",
+    "sampling method": "sampling_method",
+}
 
 
 @dataclass
@@ -71,6 +92,7 @@ class MicroReportFillOptions:
     sampling_method: str = BLANK_FIELD
     sample_appearance: str = ""
     test_performance_date: str = ""
+    tests_processed: str = ""
     generated_by: str = ""
     generated_at: str = ""
     authorized_signatory: str = ""
@@ -94,7 +116,7 @@ def _uses_unified_micro_template(template_path) -> bool:
 def _fmt_date(d: Optional[date]) -> str:
     if d is None:
         return ""
-    return d.strftime("%d-%m-%Y")
+    return d.strftime("%d/%m/%Y")
 
 
 def _sampling_done_by_lab(sample: SampleRecord) -> str:
@@ -148,10 +170,11 @@ def _metadata_value_rows(
         name_addr_parts.append(sample.customer_address.strip())
     name_address = "\n".join(p for p in name_addr_parts if p) or "----"
 
+    from services.reviewer_report_defaults import default_customer_sample_id_for_report
+
     customer_sample_id = (
-        opts.customer_sample_id
-        or (sample.parameters or "").strip()
-        or (sample.sample_name or "").strip()
+        (opts.customer_sample_id or "").strip()
+        or default_customer_sample_id_for_report(sample)
         or BLANK_FIELD
     )
     from services.samples import coalesce_report_field
@@ -356,6 +379,366 @@ def _fill_results_table_template_first(
             parent.remove(tr)
 
 
+def _norm_label(text: str) -> str:
+    return " ".join((text or "").replace("\n", " ").split()).casefold().rstrip(".")
+
+
+def _run_is_yellow(run) -> bool:
+    r_pr = run._element.find(qn("w:rPr"))
+    if r_pr is None:
+        return False
+    highlight = r_pr.find(qn("w:highlight"))
+    if highlight is None:
+        return False
+    val = (highlight.get(qn("w:val")) or highlight.get("val") or "").lower()
+    return val == _YELLOW
+
+
+def _clear_yellow_mark(run) -> None:
+    r_pr = run._element.find(qn("w:rPr"))
+    if r_pr is None:
+        return
+    highlight = r_pr.find(qn("w:highlight"))
+    if highlight is None:
+        return
+    val = (highlight.get(qn("w:val")) or highlight.get("val") or "").lower()
+    if val == _YELLOW:
+        r_pr.remove(highlight)
+
+
+def _set_run_text(run, text: str) -> None:
+    text = text or ""
+    run_el = run._element
+    for child in list(run_el):
+        if child.tag != qn("w:rPr"):
+            run_el.remove(child)
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        if index:
+            run_el.append(OxmlElement("w:br"))
+        node = OxmlElement("w:t")
+        if line[:1].isspace() or (line and line[-1].isspace()):
+            node.set(qn("xml:space"), "preserve")
+        node.text = line
+        run_el.append(node)
+    _clear_yellow_mark(run)
+
+
+def _yellow_groups(paragraph) -> list[list]:
+    groups: list[list] = []
+    current: list = []
+    for run in paragraph.runs:
+        if _run_is_yellow(run):
+            current.append(run)
+        elif current:
+            groups.append(current)
+            current = []
+    if current:
+        groups.append(current)
+    return groups
+
+
+def _replace_yellow_group(group: list, value: str) -> None:
+    if not group:
+        return
+    _set_run_text(group[0], value)
+    for run in group[1:]:
+        _set_run_text(run, "")
+
+
+def _replace_yellow_value(cell, value: str) -> bool:
+    """Write *value* into the first yellow run group and clear the rest."""
+    groups: list[list] = []
+    for paragraph in cell.paragraphs:
+        groups.extend(_yellow_groups(paragraph))
+    if not groups:
+        return False
+    _replace_yellow_group(groups[0], value or "")
+    for group in groups[1:]:
+        _replace_yellow_group(group, "")
+    return True
+
+
+def _strip_yellow_highlights(doc) -> None:
+    """Drop leftover yellow placeholder highlighting from body, header, and footer."""
+    for highlight in list(doc.element.findall(".//" + qn("w:highlight"))):
+        val = (highlight.get(qn("w:val")) or highlight.get("val") or "").lower()
+        if val != _YELLOW:
+            continue
+        parent = highlight.getparent()
+        if parent is not None:
+            parent.remove(highlight)
+
+
+def _sampling_done_by(sample: SampleRecord) -> str:
+    if sample.sampling_by_lab is True:
+        return "Laboratory"
+    return "Customer"
+
+
+def _customised_values(
+    sample: SampleRecord,
+    header: ProtocolHeader,
+    opts: MicroReportFillOptions,
+) -> dict[str, str]:
+    """Application values for the yellow placeholders in the customised template."""
+    from services.protocol_store import format_analysis_date_range
+    from services.samples import coalesce_report_field
+    from services.ulr import generate_ulr_no, lab_code_for_ulr
+
+    name_addr_parts = [sample.customer_name or ""]
+    if (sample.customer_address or "").strip():
+        name_addr_parts.append(sample.customer_address.strip())
+    name_address = "\n".join(part for part in name_addr_parts if part)
+
+    from services.reviewer_report_defaults import default_customer_sample_id_for_report
+
+    customer_sample_id = (
+        (opts.customer_sample_id or "").strip()
+        or default_customer_sample_id_for_report(sample)
+        or BLANK_FIELD
+    )
+    drawn = _sample_drawn_by(sample)
+    if drawn == BLANK_FIELD:
+        drawn = _sampling_done_by(sample)
+    performance = (opts.test_performance_date or "").strip()
+    if not performance:
+        performance = format_analysis_date_range(
+            header.date_of_analysis_from,
+            header.date_of_analysis_to,
+            legacy_single=header.date_of_analysis,
+        )
+    tests_processed = (opts.tests_processed or "").strip() or (
+        sample.parameters or ""
+    ).strip()
+    ulr = generate_ulr_no(lab_code_for_ulr(sample.lab_code, sample.sample_code))
+
+    return {
+        "ulr_no": ulr,
+        "report_date": _fmt_date(opts.report_date),
+        "report_no": (opts.report_no or "").strip(),
+        "customer_name_address": name_address,
+        "customer_sample_id": customer_sample_id,
+        "batch_no": (sample.batch_code or "").strip() or BLANK_FIELD,
+        "lab_code": (sample.lab_code or sample.sample_code or "").strip(),
+        "date_of_receipt": _fmt_date(header.sample_received_on),
+        "sample_name": sample.sample_name or "",
+        "sample_drawn_by": drawn,
+        "condition": coalesce_report_field(
+            opts.condition_of_sample,
+            getattr(sample, "verify_sample_condition", ""),
+            blank="",
+        ),
+        "performance_date": performance,
+        "tests_processed": tests_processed,
+        "quantity": sample.quantity or "",
+        "appearance": (
+            (opts.sample_appearance or "").strip()
+            or (header.appearance_text or "").strip()
+        ),
+        "date_of_sampling": coalesce_report_field(
+            opts.date_of_sampling,
+            _fmt_date(getattr(sample, "sampling_date", None)),
+            blank=BLANK_FIELD,
+        ),
+        "sampling_done_by": _sampling_done_by(sample),
+        "sampling_method": coalesce_report_field(
+            opts.sampling_method,
+            getattr(sample, "sampling_method", ""),
+            blank=BLANK_FIELD,
+        ),
+    }
+
+
+def _fill_customised_identity(doc, values: dict[str, str]) -> None:
+    for paragraph in doc.paragraphs:
+        text = paragraph.text or ""
+        groups = _yellow_groups(paragraph)
+        if not groups:
+            continue
+        if text.strip().startswith("ULR No"):
+            _replace_yellow_group(groups[0], values.get("ulr_no") or "")
+            for extra in groups[1:]:
+                _replace_yellow_group(extra, "")
+        elif text.startswith("Date:") and "Report No" in text:
+            _replace_yellow_group(groups[0], values.get("report_date") or "")
+            if len(groups) > 1:
+                _replace_yellow_group(groups[1], values.get("report_no") or "")
+            for extra in groups[2:]:
+                _replace_yellow_group(extra, "")
+
+
+def _fill_customised_metadata(table, values: dict[str, str]) -> None:
+    """Fill yellow value cells. Compare cells only within the current row.
+
+    Word reuses the same cell element across a horizontal merge, and the
+    element object's identity is not stable from one row to the next.
+    """
+    for row in table.rows:
+        cells = row.cells
+        pairs = [(0, 1)]
+        if len(cells) >= 4:
+            pairs.append((2, 3))
+        written: list = []
+        for label_index, value_index in pairs:
+            if value_index >= len(cells):
+                continue
+            value_cell = cells[value_index]
+            label_cell = cells[label_index]
+            if value_cell._tc is label_cell._tc:
+                continue
+            if any(value_cell._tc is previous for previous in written):
+                continue
+            field_name = _META_FIELDS.get(_norm_label(label_cell.text))
+            if not field_name:
+                continue
+            if _replace_yellow_value(value_cell, values.get(field_name) or ""):
+                written.append(value_cell._tc)
+
+
+def _fill_customised_results(
+    table,
+    *,
+    keys_to_keep: set[str],
+    by_key: dict[str, TestResultRow],
+    opts: MicroReportFillOptions,
+) -> None:
+    from services.protocol_store import result_is_skipped
+
+    for row in table.rows:
+        if len(row.cells) < 5:
+            continue
+        name = (row.cells[1].text or "").strip()
+        test_key = micro_report_key_for_name(name)
+        if test_key is None:
+            continue
+        spec = spec_for_key(test_key)
+        saved = by_key.get(test_key)
+        included = test_key in keys_to_keep and not result_is_skipped(saved)
+        result = _result_display(saved) if included else ""
+        limits = (opts.limits_by_test_key.get(test_key) or "").strip() or spec.limits
+        method = (opts.method_by_test_key.get(test_key) or "").strip() or spec.method
+        _replace_yellow_value(row.cells[2], result)
+        _replace_yellow_value(row.cells[3], limits)
+        _replace_yellow_value(row.cells[4], method)
+
+
+_COMPACT_CELL_MARGIN_TWIPS = 20
+_SPACER_LINE_TWIPS = "40"
+_ONE_LINE_TWIPS = "240"
+
+
+def _set_compact_paragraph(
+    paragraph,
+    *,
+    line: str = "240",
+    line_rule: str = "auto",
+) -> None:
+    """Zero space before and after, with the given line spacing."""
+    p_pr = paragraph._element.get_or_add_pPr()
+    spacing = p_pr.find(qn("w:spacing"))
+    if spacing is None:
+        spacing = OxmlElement("w:spacing")
+        p_pr.append(spacing)
+    spacing.set(qn("w:before"), "0")
+    spacing.set(qn("w:after"), "0")
+    spacing.set(qn("w:line"), line)
+    spacing.set(qn("w:lineRule"), line_rule)
+
+
+def _set_compact_cell_margins(cell, margin_twips: int) -> None:
+    tc_pr = cell._tc.get_or_add_tcPr()
+    existing = tc_pr.find(qn("w:tcMar"))
+    if existing is not None:
+        tc_pr.remove(existing)
+    tc_mar = OxmlElement("w:tcMar")
+    for side in ("top", "left", "bottom", "right"):
+        side_el = OxmlElement(f"w:{side}")
+        side_el.set(qn("w:w"), str(margin_twips))
+        side_el.set(qn("w:type"), "dxa")
+        tc_mar.append(side_el)
+    tc_pr.append(tc_mar)
+
+
+def _paragraph_elements_between_tables(doc, first: int = 0, second: int = 1) -> list:
+    """Body paragraph elements that sit strictly between two tables."""
+    body = doc.element.body
+    between: list = []
+    seen_tables = 0
+    for child in body:
+        tag = child.tag.rsplit("}", 1)[-1]
+        if tag == "tbl":
+            seen_tables += 1
+            if seen_tables > second:
+                break
+            continue
+        if tag == "p" and seen_tables == first + 1 and seen_tables <= second:
+            between.append(child)
+    return between
+
+
+def _compact_micro_report_page(doc) -> None:
+    """Pull the customised micro report onto one page.
+
+    Content paragraphs stay single-spaced. The blank lines between the
+    customer-details table and the results table collapse to one full line.
+    Other blank lines (signature, disclaimer) stay short so wrapped sample
+    text does not spill the last disclaimer lines onto a second page.
+    Header and footer are left unchanged.
+    """
+    gap_elements = _paragraph_elements_between_tables(doc)
+    gap_line_assigned = False
+    for paragraph in doc.paragraphs:
+        if (paragraph.text or "").strip():
+            _set_compact_paragraph(paragraph)
+            continue
+        in_table_gap = any(paragraph._element is element for element in gap_elements)
+        if in_table_gap and not gap_line_assigned:
+            _set_compact_paragraph(
+                paragraph,
+                line=_ONE_LINE_TWIPS,
+                line_rule="exact",
+            )
+            gap_line_assigned = True
+        elif in_table_gap:
+            _set_compact_paragraph(paragraph, line="0", line_rule="exact")
+        else:
+            _set_compact_paragraph(
+                paragraph,
+                line=_SPACER_LINE_TWIPS,
+                line_rule="exact",
+            )
+    for table in doc.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                _set_compact_cell_margins(cell, _COMPACT_CELL_MARGIN_TWIPS)
+                for paragraph in cell.paragraphs:
+                    _set_compact_paragraph(paragraph)
+
+
+def _fill_customised_micro_docx(
+    doc,
+    sample: SampleRecord,
+    header: ProtocolHeader,
+    by_key: dict[str, TestResultRow],
+    opts: MicroReportFillOptions,
+    keys_to_keep: set[str],
+) -> None:
+    values = _customised_values(sample, header, opts)
+    _fill_customised_identity(doc, values)
+    if doc.tables:
+        _fill_customised_metadata(doc.tables[0], values)
+    if len(doc.tables) > 1:
+        _fill_customised_results(
+            doc.tables[1],
+            keys_to_keep=keys_to_keep,
+            by_key=by_key,
+            opts=opts,
+        )
+    _strip_yellow_highlights(doc)
+    _compact_micro_report_page(doc)
+
+
 def fill_micro_test_report_docx_bytes(
     sample: SampleRecord,
     header: ProtocolHeader,
@@ -383,28 +766,6 @@ def fill_micro_test_report_docx_bytes(
     if not fill_opts.sample_appearance:
         fill_opts.sample_appearance = (header.appearance_text or "").strip()
 
-    ref_grids: dict[int, list[int]] = {}
-    if unified:
-        ref_doc = load_template(template_path)
-        for idx in range(min(4, len(ref_doc.tables))):
-            ref_grids[idx] = read_table_grid_column_widths(ref_doc.tables[idx])
-
-    doc = load_template(template_path)
-    tables = doc.tables
-    if len(tables) < 4:
-        raise ValueError("Micro test report template must have 4 tables.")
-
-    if unified:
-        _fill_date_report_row_value_only(tables[0], fill_opts)
-        _fill_metadata_table_value_only(tables[1], sample, header, fill_opts)
-    else:
-        set_cell_text(tables[0].rows[0].cells[0], f"Date: {_fmt_date(fill_opts.report_date)}")
-        set_cell_text(
-            tables[0].rows[0].cells[1],
-            f"Report No: {fill_opts.report_no or ''}",
-        )
-        _fill_metadata_table(tables[1], sample, header, fill_opts)
-
     from services.protocol_store import result_is_skipped
 
     skipped_keys = {key for key, row in by_key.items() if result_is_skipped(row)}
@@ -419,6 +780,28 @@ def fill_micro_test_report_docx_bytes(
         keys = micro_report_keys_ordered(test_key_filter)
     keys_to_keep = set(keys)
 
+    doc = load_template(template_path)
+    if unified:
+        _fill_customised_micro_docx(
+            doc, sample, header, by_key, fill_opts, keys_to_keep
+        )
+        finalize_docx_document(doc, set_qsf=False)
+        out = io.BytesIO()
+        doc.save(out)
+        return out.getvalue()
+
+    tables = doc.tables
+    if len(tables) < 4:
+        raise ValueError("Micro test report template must have 4 tables.")
+
+    set_cell_text(tables[0].rows[0].cells[0], f"Date: {_fmt_date(fill_opts.report_date)}")
+    set_cell_text(
+        tables[0].rows[0].cells[1],
+        f"Report No: {fill_opts.report_no or ''}",
+    )
+    _fill_metadata_table(tables[1], sample, header, fill_opts)
+
+    ref_grids: dict[int, list[int]] = {}
     results_table = tables[2]
     if unified:
         _fill_results_table_template_first(

@@ -75,8 +75,14 @@ def sync_water_sample_parameter(cur, sample_id: int, category: str, label: str) 
             (sample_id,),
         )
         return
-    clean = (label or "").strip() or WATER_PARAMETER_POTABILITY
-    is_other = clean != WATER_PARAMETER_POTABILITY
+    clean = (label or "").strip()
+    if not clean:
+        cur.execute(
+            "DELETE FROM water_sample_parameters WHERE sample_id = %s",
+            (sample_id,),
+        )
+        return
+    is_other = clean.casefold() != WATER_PARAMETER_POTABILITY.casefold()
     cur.execute(
         """
         INSERT INTO water_sample_parameters (

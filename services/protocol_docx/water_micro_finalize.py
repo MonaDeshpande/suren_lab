@@ -1096,6 +1096,7 @@ def _replace_choice_in_paragraph(paragraph, pattern, replacement: str) -> bool:
     for run in paragraph.runs:
         if pattern.search(run.text or ""):
             run.text = pattern.sub(replacement, run.text or "", count=1)
+            _clear_yellow_mark(run)
             return True
     return False
 
@@ -1223,57 +1224,60 @@ def _leave_one_blank_before(paragraph_el) -> None:
             parent.remove(extra)
 
 
+def _fill_signature_yellow_runs(paragraph, value: str) -> None:
+    """Write the app value into the yellow run. Leave the reference font."""
+    yellow = [run for run in paragraph.runs if _run_is_yellow(run)]
+    if not yellow:
+        return
+    _write_yellow_run(yellow[0], value)
+    for run in yellow[1:]:
+        _write_yellow_run(run, "")
+    _clear_paragraph_yellow(paragraph)
+
+
+def _fill_micro_signature_container(container, analyst: str, generated_at: str) -> None:
+    """Fill name and date inside the reference signature. Do not rebuild the lines."""
+    name = (analyst or "").strip()
+    date_label = _report_generation_date(generated_at)
+    paragraphs = getattr(container, "paragraphs", None)
+    if paragraphs is None:
+        paragraphs = [container]
+    for paragraph in paragraphs:
+        lower = " ".join((paragraph.text or "").split()).lower()
+        if lower.startswith("name"):
+            _fill_signature_yellow_runs(paragraph, name)
+        elif lower.startswith("dated"):
+            _fill_signature_yellow_runs(paragraph, date_label)
+
+
 def _replace_micro_cca_signature(
     doc: Document,
     analyst: str,
     generated_at: str,
 ) -> None:
-    """Three-line water signature. Blank lines above Analysed By stay."""
-    templates = _water_template_footer_signature_paragraph_xml()
-    if len(templates) < 3:
+    """Keep the MICRO(Water) signature lines and write the analyst name and date."""
+    for table in doc.tables:
+        rows = table._tbl.findall(qn("w:tr"))
+        if not rows:
+            continue
+        first = "".join(
+            node.text or "" for node in rows[0].iter(qn("w:t"))
+        ).strip().lower()
+        if not (
+            first.startswith("analysed by") or first.startswith("analyzed by")
+        ):
+            continue
+        for tr in rows:
+            for tc in tr.findall(qn("w:tc")):
+                for paragraph_el in tc.findall(qn("w:p")):
+                    _fill_micro_signature_container(
+                        Paragraph(paragraph_el, doc),
+                        analyst,
+                        generated_at,
+                    )
         return
-    analysed = None
-    for para in doc.paragraphs:
-        lower = (para.text or "").strip().lower()
-        if lower.startswith("analysed by") or lower.startswith("analyzed by"):
-            analysed = para
-            break
-    if analysed is None:
-        return
-    previous = analysed._p.getprevious()
-    if previous is None:
-        return
-    block = [analysed._p]
-    nxt = analysed._p.getnext()
-    while nxt is not None and nxt.tag == qn("w:p") and len(block) < 3:
-        text = "".join(node.text or "" for node in nxt.iter(qn("w:t")))
-        if not _is_footer_signature_continuation(text):
-            break
-        block.append(nxt)
-        nxt = nxt.getnext()
-    parent = analysed._p.getparent()
-    if parent is None:
-        return
-    for old in block:
-        parent.remove(old)
-    name = (analyst or "").strip() or "Name"
-    date_label = _report_generation_date(generated_at)
-    pairs = [
-        ("Analysed By:", "Checked By"),
-        (f"Name: {name}", "Technical Manager"),
-        (f"Dated signature: {date_label}", "Dated signature"),
-    ]
-    inserted = _insert_signature_paragraphs_after(
-        doc,
-        previous,
-        templates,
-        [left for left, _right in pairs],
-    )
-    for para, (left, right) in zip(inserted, pairs):
-        _apply_checked_by_signature_line(para, left, right)
-    _keep_signature_lines_together(inserted)
-    if inserted:
-        _leave_one_blank_before(inserted[0]._p)
+    for paragraph in doc.paragraphs:
+        _fill_micro_signature_container(paragraph, analyst, generated_at)
 
 
 def _fill_water_micro_cca_paragraphs(
@@ -1299,17 +1303,20 @@ def _fill_water_micro_cca_paragraphs(
         raw = para.text or ""
         stripped = raw.strip()
         lower = stripped.lower()
-        if lower.startswith("a)") and pink:
+        if lower.startswith("a)"):
             if not _replace_choice_in_paragraph(para, _COLONY_CHOICE_RE, pink):
                 _set_paragraph_text(para, _COLONY_CHOICE_RE.sub(pink, raw, count=1))
+            _clear_paragraph_yellow(para)
             continue
-        if lower.startswith("b)") and oxidase:
+        if lower.startswith("b)"):
             if not _replace_choice_in_paragraph(para, _OXIDASE_CHOICE_RE, oxidase):
                 _set_paragraph_text(para, _OXIDASE_CHOICE_RE.sub(oxidase, raw, count=1))
+            _clear_paragraph_yellow(para)
             continue
-        if lower.startswith("c)") and blue:
+        if lower.startswith("c)"):
             if not _replace_choice_in_paragraph(para, _COLONY_CHOICE_RE, blue):
                 _set_paragraph_text(para, _COLONY_CHOICE_RE.sub(blue, raw, count=1))
+            _clear_paragraph_yellow(para)
             continue
         if lower.startswith("coliform are"):
             choice = coliform or "present / absent"
@@ -1328,6 +1335,75 @@ def _fill_water_micro_cca_paragraphs(
                 )
             continue
     _replace_micro_cca_signature(doc, analyst, generated_at)
+
+
+def _paragraph_has_box_border(element) -> bool:
+    p_pr = element.find(qn("w:pPr"))
+    return p_pr is not None and p_pr.find(qn("w:pBdr")) is not None
+
+
+def _element_text(element) -> str:
+    return "".join(node.text or "" for node in element.iter(qn("w:t"))).strip()
+
+
+def _drop_water_micro_trailing_page(doc: Document) -> None:
+    """Drop the bordered junk line and blank paragraphs after the signature."""
+    anchor = None
+    for child in doc.element.body:
+        if child.tag == qn("w:tbl"):
+            text = _element_text(child).lower()
+            if "analysed by" in text or "analyzed by" in text:
+                anchor = child
+            continue
+        if child.tag != qn("w:p"):
+            continue
+        text = _element_text(child).lower()
+        if (
+            text.startswith("analysed by")
+            or text.startswith("analyzed by")
+            or _is_footer_signature_continuation(text)
+        ):
+            anchor = child
+    if anchor is None:
+        for child in list(doc.element.body):
+            if child.tag == qn("w:p") and _paragraph_has_box_border(child):
+                parent = child.getparent()
+                if parent is not None:
+                    parent.remove(child)
+        return
+    element = anchor.getnext()
+    while element is not None and element.tag != qn("w:sectPr"):
+        nxt = element.getnext()
+        if element.tag != qn("w:p"):
+            break
+        text = _element_text(element)
+        if text.lower().startswith("disclaimer"):
+            break
+        if not text or _paragraph_has_box_border(element):
+            parent = element.getparent()
+            if parent is not None:
+                parent.remove(element)
+            element = nxt
+            continue
+        break
+
+
+def _strip_water_micro_yellow(doc: Document) -> None:
+    """Drop yellow highlight left on labels after the app values are written."""
+    for highlight in list(doc.element.findall(".//" + qn("w:highlight"))):
+        val = (highlight.get(qn("w:val")) or highlight.get("val") or "").lower()
+        if val != "yellow":
+            continue
+        parent = highlight.getparent()
+        if parent is not None:
+            parent.remove(highlight)
+    for shading in list(doc.element.findall(".//" + qn("w:shd"))):
+        fill = (shading.get(qn("w:fill")) or shading.get("fill") or "").upper()
+        if fill not in _YELLOW_FILLS:
+            continue
+        parent = shading.getparent()
+        if parent is not None:
+            parent.remove(shading)
 
 
 def _fill_water_micro_cca_page(
@@ -1350,6 +1426,8 @@ def _fill_water_micro_cca_page(
     _fill_water_micro_cca_paragraphs(
         doc, sample, header, by_key, generated_at=generated_at
     )
+    _drop_water_micro_trailing_page(doc)
+    _strip_water_micro_yellow(doc)
 
 
 def fill_water_micro_protocol_docx_bytes(
@@ -1482,6 +1560,9 @@ def _finalize_water_protocol_doc(
             doc, sample, header, by_key, generated_at=generated_at
         )
         _fill_water_footer_signature_blocks(doc, analyst=analyst)
+    _bold_protocol_test_names(doc)
+
+
 def _printable_water_table_target_twips(doc: Document) -> int | None:
     """Letterhead table width. Water tables match the header, not the 6.5 inch cap."""
     return _water_header_first_table_width_twips(doc)

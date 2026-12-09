@@ -1,10 +1,10 @@
 """
 services/parameter_master.py
 ----------------------------
-Master list of custom parameter names typed at Reception.
+Parameter names reception can print on a sample.
 
-Built-in labels (FSSAI, nutrition packages, Potability, Other) stay in code
-and are never inserted here.
+FSSAI, Basic Nutrition, and Detailed Nutrition are stored here with any
+custom word reception types. Other is only the on-screen choice for a new word.
 """
 
 from __future__ import annotations
@@ -14,16 +14,11 @@ from dataclasses import dataclass
 from db.connection import get_db
 
 PARAMETER_OTHER = "Other"
-BUILTIN_PARAMETER_LABELS = frozenset(
-    {
-        "FSSAI",
-        "Basic Nutrition",
-        "Detailed Nutrition",
-        "Potability",
-        PARAMETER_OTHER,
-    }
+PINNED_PARAMETER_LABELS = (
+    "FSSAI",
+    "Basic Nutrition",
+    "Detailed Nutrition",
 )
-_BUILTIN_KEYS = frozenset(label.casefold() for label in BUILTIN_PARAMETER_LABELS)
 
 
 @dataclass
@@ -37,50 +32,55 @@ def _normalized_key(text: str) -> str:
 
 
 def is_builtin_parameter(text: str) -> bool:
-    """True for fixed labels that must not be stored in parameter_master."""
-    return _normalized_key(text) in _BUILTIN_KEYS
+    """True for the Other choice, which is not a stored parameter name."""
+    return _normalized_key(text) == PARAMETER_OTHER.casefold()
 
 
 def merge_parameter_options(
-    builtins: list[str],
     saved: list[str],
     *,
+    current: str = "",
     other_label: str = PARAMETER_OTHER,
 ) -> list[str]:
     """
-    Built-in labels first, then saved custom names, with Other last.
+    Pinned names that are saved, then other saved names, then Other.
 
-    A saved name that matches a built-in is not repeated.
+    A name already listed is not repeated. ``current`` is kept when it is an
+    older value that is not in the saved list.
     """
-    head: list[str] = []
-    seen: set[str] = set()
-    for label in builtins:
-        cleaned = (label or "").strip()
-        if not cleaned or cleaned == other_label:
-            continue
-        key = cleaned.casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        head.append(cleaned)
-    customs: list[str] = []
+    by_key: dict[str, str] = {}
+    extras: list[str] = []
+    pinned = {label.casefold() for label in PINNED_PARAMETER_LABELS}
     for label in saved:
         cleaned = (label or "").strip()
-        if not cleaned or is_builtin_parameter(cleaned):
+        if not cleaned or cleaned.casefold() == other_label.casefold():
             continue
         key = cleaned.casefold()
-        if key in seen:
+        if key in by_key:
             continue
-        seen.add(key)
-        customs.append(cleaned)
-    options = head + customs
-    if other_label and other_label.casefold() not in seen:
+        by_key[key] = cleaned
+        if key not in pinned:
+            extras.append(cleaned)
+    head = [
+        by_key[label.casefold()]
+        for label in PINNED_PARAMETER_LABELS
+        if label.casefold() in by_key
+    ]
+    options = head + extras
+    current_text = (current or "").strip()
+    if (
+        current_text
+        and current_text.casefold() not in {item.casefold() for item in options}
+        and current_text.casefold() != other_label.casefold()
+    ):
+        options.append(current_text)
+    if other_label and other_label.casefold() not in {item.casefold() for item in options}:
         options.append(other_label)
     return options
 
 
 def list_parameters(*, active_only: bool = True, limit: int = 200) -> list[ParameterOption]:
-    """Return custom parameter strings for dropdown population."""
+    """Return parameter strings for dropdown population."""
     clauses = ["1=1"]
     if active_only:
         clauses.append("is_active = TRUE")
@@ -102,7 +102,7 @@ def list_parameters(*, active_only: bool = True, limit: int = 200) -> list[Param
 
 
 def custom_parameter_labels(*, limit: int = 200) -> list[str]:
-    """Saved custom names, excluding any built-in that slipped into the table."""
+    """Saved parameter names, excluding the Other sentinel."""
     return [
         row.parameter_text
         for row in list_parameters(limit=limit)
@@ -111,7 +111,7 @@ def custom_parameter_labels(*, limit: int = 200) -> list[str]:
 
 
 def parameter_select_value(label: str | None, options: list[str]) -> tuple[str, str]:
-    """Dropdown value and Other text for a stored custom parameter."""
+    """Dropdown value and Other text for a stored parameter."""
     text = (label or "").strip()
     direct = [item for item in options if item and item != PARAMETER_OTHER]
     if not text:
@@ -122,32 +122,47 @@ def parameter_select_value(label: str | None, options: list[str]) -> tuple[str, 
 
 
 def parameter_dropdown_options(
-    builtins: list[str],
     *,
     current: str = "",
     limit: int = 200,
 ) -> list[str]:
-    """Dropdown options: built-ins, saved customs, Other, plus the current value."""
-    options = merge_parameter_options(builtins, custom_parameter_labels(limit=limit))
-    current_text = (current or "").strip()
-    if (
-        current_text
-        and current_text not in options
-        and not is_builtin_parameter(current_text)
-    ):
-        other = PARAMETER_OTHER if PARAMETER_OTHER in options else ""
-        head = [item for item in options if item != PARAMETER_OTHER]
-        options = head + [current_text] + ([other] if other else [])
-    return options
+    """Dropdown options from parameter_master, with Other last."""
+    saved = custom_parameter_labels(limit=limit)
+    return merge_parameter_options(saved, current=current)
+
+
+def resolved_parameter(
+    choice: str | None,
+    other_text: str | None,
+    stored: str | None,
+) -> tuple[str, bool]:
+    """
+    Return ``(label, invalid)``.
+
+    Other requires typed text. A blank choice keeps a blank parameter.
+    When the widget has not been created, the stored label is kept.
+    """
+    selected = (choice or "").strip()
+    typed = (other_text or "").strip()
+    saved = (stored or "").strip()
+    if selected == PARAMETER_OTHER:
+        if not typed:
+            return "", True
+        return typed, False
+    if selected:
+        return selected, False
+    if choice is None and other_text is None:
+        return saved, False
+    return "", False
 
 
 def get_or_create_parameter(text: str) -> ParameterOption:
-    """Insert a custom parameter. Built-in labels are rejected."""
+    """Insert a parameter name. The Other sentinel is rejected."""
     cleaned = (text or "").strip()
     if not cleaned:
         raise ValueError("Parameter text is required.")
     if is_builtin_parameter(cleaned):
-        raise ValueError("Built-in parameter labels are not stored.")
+        raise ValueError("Other is not a stored parameter name.")
     key = _normalized_key(cleaned)
     with get_db() as conn:
         with conn.cursor() as cur:
@@ -176,9 +191,9 @@ def get_or_create_parameter(text: str) -> ParameterOption:
 
 def remember_custom_parameter(text: str) -> str:
     """
-    Save a custom parameter name and return the canonical text.
+    Save a parameter name and return the canonical text.
 
-    Built-in labels and blanks are returned unchanged and are not inserted.
+    Other and blanks are returned unchanged and are not inserted.
     A database error leaves the typed text in place so request save can finish.
     """
     cleaned = (text or "").strip()

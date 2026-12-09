@@ -109,7 +109,7 @@ WATER_FINAL_REPORT_TEMPLATE_PATH = REFERENCE / "Water test report Blank_final_re
 WATER_REPORT_WITH_LOGO_PATH = REFERENCE / "Water test report.docx"
 WATER_REPORT_WITHOUT_LOGO_PATH = REFERENCE / "Water test report (no logo).docx"
 
-MICRO_FINAL_REPORT_TEMPLATE_PATH = REFERENCE / "Micro Test Report_template.docx"
+MICRO_FINAL_REPORT_TEMPLATE_PATH = REFERENCE / "Micro reference customised.docx"
 MICRO_REPORT_WITH_LOGO_PATH = REFERENCE / "Micro Test Report.docx"
 MICRO_REPORT_WITHOUT_LOGO_PATH = REFERENCE / "Micro Test Report (no logo).docx"
 
@@ -242,7 +242,12 @@ def client_template_manifest() -> list[dict[str, str]]:
             "path": str(WATER_FINAL_REPORT_TEMPLATE_PATH),
         },
         {
-            "format": "Final report with logo (Micro)",
+            "format": "Final report (Micro)",
+            "role": "body",
+            "path": str(MICRO_FINAL_REPORT_TEMPLATE_PATH),
+        },
+        {
+            "format": "Final report with logo (Micro, legacy)",
             "role": "header/footer",
             "path": str(MICRO_REPORT_WITH_LOGO_PATH),
         },

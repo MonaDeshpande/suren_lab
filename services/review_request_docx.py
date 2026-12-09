@@ -238,6 +238,8 @@ def _fill_test_table(table: Table, rows: list[tuple[str, str, str]]) -> None:
             _set_cell_text(cells[2], method)
         if len(cells) > 3:
             _set_cell_text(cells[3], remark)
+    for offset in range(needed):
+        _set_single_line_test_row(table.rows[first + offset])
 
 
 def _fill_checkboxes(table: Table, sample: SampleRow) -> None:
@@ -297,6 +299,48 @@ def _fill_one(data: TestRequestData, sample: SampleRow) -> Document:
     return doc
 
 
+# One line of the test name and method, with a little room for the cell border.
+_TEST_ROW_HEIGHT_TWIPS = "320"
+
+
+def _set_single_line_test_row(row) -> None:
+    """Keep a test row to one line so 13 water tests stay on the first page."""
+    tr = row._tr
+    tr_pr = tr.find(qn("w:trPr"))
+    if tr_pr is None:
+        tr_pr = OxmlElement("w:trPr")
+        tr.insert(0, tr_pr)
+    height = tr_pr.find(qn("w:trHeight"))
+    if height is None:
+        height = OxmlElement("w:trHeight")
+        tr_pr.append(height)
+    height.set(qn("w:val"), _TEST_ROW_HEIGHT_TWIPS)
+    height.set(qn("w:hRule"), "exact")
+    for cell in _unique_row_cells(row):
+        tc_pr = cell._tc.get_or_add_tcPr()
+        margins = tc_pr.find(qn("w:tcMar"))
+        if margins is None:
+            margins = OxmlElement("w:tcMar")
+            tc_pr.append(margins)
+        for edge in ("top", "bottom"):
+            side = margins.find(qn(f"w:{edge}"))
+            if side is None:
+                side = OxmlElement(f"w:{edge}")
+                margins.append(side)
+            side.set(qn("w:w"), "40")
+            side.set(qn("w:type"), "dxa")
+        for paragraph in cell.paragraphs:
+            properties = paragraph._element.get_or_add_pPr()
+            spacing = properties.find(qn("w:spacing"))
+            if spacing is None:
+                spacing = OxmlElement("w:spacing")
+                properties.append(spacing)
+            spacing.set(qn("w:before"), "0")
+            spacing.set(qn("w:after"), "0")
+            spacing.set(qn("w:line"), "240")
+            spacing.set(qn("w:lineRule"), "auto")
+
+
 def _element_text(element) -> str:
     return "".join((node.text or "") for node in element.iter(qn("w:t"))).strip()
 
@@ -305,11 +349,16 @@ def _is_empty_paragraph(element) -> bool:
     return element.tag == qn("w:p") and not _element_text(element)
 
 
+def _is_trailing_blank(element) -> bool:
+    """An empty line, or a line whose only content is a page break."""
+    return _is_empty_paragraph(element)
+
+
 def _remove_trailing_empty_paragraphs(body) -> None:
     """Drop blank lines after the last form so they cannot open the next page."""
     sect = body.find(qn("w:sectPr"))
     element = sect.getprevious() if sect is not None else (body[-1] if len(body) else None)
-    while element is not None and _is_empty_paragraph(element):
+    while element is not None and _is_trailing_blank(element):
         previous = element.getprevious()
         body.remove(element)
         element = previous
@@ -372,6 +421,7 @@ def fill_review_request_bytes(data: TestRequestData) -> bytes:
     document = _fill_one(data, samples[0])
     for sample in samples[1:]:
         _append_document(document, _fill_one(data, sample))
+    _remove_trailing_empty_paragraphs(document.element.body)
     out = io.BytesIO()
     document.save(out)
     return out.getvalue()

@@ -247,7 +247,8 @@ def _seed_intake_row_from_package(sr_no: int, pkg) -> None:
 
     param_label = PACKAGE_TYPES.get(pkg.package_type, pkg.package_type_label)
     st.session_state[f"intake_row_package_id_{sr_no}"] = int(pkg.id)
-    st.session_state[f"food_parameters_{sr_no}"] = param_label
+    st.session_state[f"sample_row_param_{sr_no - 1}"] = param_label
+    st.session_state[f"sample_row_param_other_{sr_no - 1}"] = ""
     st.session_state[f"test_package_type_{sr_no}"] = pkg.package_type_label
     st.session_state.setdefault(
         f"workflow_report_format_{sr_no}",
@@ -550,15 +551,14 @@ def _sync_request_prefill(request: TestRequestData) -> None:
 
         from services.protocols.test_catalog import (
             CATEGORY_FOOD,
-            CATEGORY_MICRO,
-            CATEGORY_WATER,
-            TEST_CATALOG,
             normalize_category,
         )
-        from services.parameter_master import custom_parameter_labels
+        from services.parameter_master import (
+            parameter_dropdown_options,
+            parameter_select_value,
+        )
         from services.test_packages import (
-            CTR_PARAMETER_OTHER,
-            ctr_parameters_select_value,
+            ctr_parameters_label_for_sample,
             normalize_package_type,
             package_type_label,
             resolve_package_for_product,
@@ -576,7 +576,6 @@ def _sync_request_prefill(request: TestRequestData) -> None:
         analysts = list_active_analysts()
         id_to_label = {u.id: analyst_display_label(u) for u in analysts}
 
-        saved_parameters = custom_parameter_labels()
         kept_sr = {int(s.sr_no) for s in request.samples}
         kept_rows = set(range(len(request.samples)))
         _drop_stale_sample_widget_keys(kept_sr, kept_rows)
@@ -584,26 +583,18 @@ def _sync_request_prefill(request: TestRequestData) -> None:
         for s in request.samples:
             cat = normalize_category(s.category)
             if cat == CATEGORY_FOOD:
-                params_val = ctr_parameters_select_value(
-                    s.parameters,
-                    s.package_type,
-                    extra_options=saved_parameters,
+                params_val = ctr_parameters_label_for_sample(
+                    parameters=s.parameters,
+                    package_type=s.package_type,
                 )
-                if params_val == CTR_PARAMETER_OTHER:
-                    custom = (s.parameters or "").strip()
-                    st.session_state[f"parameters_other_{s.sr_no}"] = custom
-                st.session_state[f"food_parameters_{s.sr_no}"] = params_val
-                keys = list(s.test_keys or [])
-                if not keys:
-                    keys = list(s.tests_with_logo or []) + list(
-                        s.tests_without_logo or []
-                    )
-            elif cat == CATEGORY_WATER:
-                params_val = (s.parameters or "").strip() or "Potability"
-            elif cat == CATEGORY_MICRO:
-                params_val = ""
             else:
-                params_val = s.parameters or ""
+                params_val = (s.parameters or "").strip()
+            param_choice, param_other = parameter_select_value(
+                params_val,
+                parameter_dropdown_options(current=params_val),
+            )
+            st.session_state[f"sample_row_param_{len(rows)}"] = param_choice
+            st.session_state[f"sample_row_param_other_{len(rows)}"] = param_other
             from services.protocols.test_catalog import category_label
 
             cat_label = category_label(s.category)
@@ -718,12 +709,6 @@ def _sync_request_prefill(request: TestRequestData) -> None:
             ).items():
                 st.session_state[f"intake_method_{s.sr_no}_{method_key}"] = (
                     method_text or ""
-                )
-            for parameter_key, parameter_text in (
-                getattr(s, "chosen_parameters", None) or {}
-            ).items():
-                st.session_state[f"intake_parameter_{s.sr_no}_{parameter_key}"] = (
-                    parameter_text or ""
                 )
             for remark_key, remark_text in (
                 getattr(s, "chosen_remarks", None) or {}
@@ -1022,9 +1007,10 @@ def render_sample_table_toolbar(
     if records:
         st.caption(
             "For **Other**, type the category name. "
-            "For **Water**, **Cattle Feed**, and **Other**, choose Parameters. "
-            "A new parameter name is saved and can be selected next time. "
-            "Water and Micro tests are assigned automatically."
+            "Choose **Parameters** for each sample: FSSAI, Basic Nutrition, "
+            "Detailed Nutrition, a saved name, or Other. "
+            "A new word is saved and can be selected next time. "
+            "It is printed on the request and does not change which tests apply."
         )
     for idx, row in enumerate(records):
         sr = row.get("Sr. No")
@@ -1047,58 +1033,7 @@ def render_sample_table_toolbar(
                 if typed_clean != stored_other:
                     set_sample_row_text(idx, "_category_other", typed_clean)
                     st.rerun()
-        param_label = ""
-        if choice == "Water":
-            from services.parameter_master import parameter_dropdown_options
-            from services.water_parameters import (
-                WATER_PARAMETER_OTHER,
-                WATER_PARAMETER_POTABILITY,
-                water_parameter_choice,
-            )
-
-            param_cell = _cell_text(row.get("Parameters")).strip()
-            water_options = parameter_dropdown_options(
-                [WATER_PARAMETER_POTABILITY, WATER_PARAMETER_OTHER],
-                current=param_cell,
-            )
-            default_param, default_param_other = water_parameter_choice(
-                param_cell,
-                known=water_options,
-            )
-            param_key = f"sample_row_water_param_{idx}"
-            param_other_key = f"sample_row_water_param_other_{idx}"
-            if param_key not in st.session_state:
-                st.session_state[param_key] = default_param
-            if param_other_key not in st.session_state:
-                st.session_state[param_other_key] = default_param_other
-            w1, w2 = st.columns(2)
-            with w1:
-                water_choice = st.selectbox(
-                    f"Parameters for Sr. {sr} (optional)",
-                    options=water_options,
-                    key=param_key,
-                    disabled=locked,
-                    help=(
-                        "Potability, a previously saved name, or Other. "
-                        "Water tests still apply automatically."
-                    ),
-                )
-            water_typed = ""
-            if water_choice == WATER_PARAMETER_OTHER:
-                with w2:
-                    water_typed = st.text_input(
-                        f"Water parameter name for Sr. {sr} *",
-                        key=param_other_key,
-                        disabled=locked,
-                        placeholder="Type the parameter",
-                    )
-            if not locked and water_choice == WATER_PARAMETER_POTABILITY:
-                param_label = WATER_PARAMETER_POTABILITY
-            elif not locked and water_choice == WATER_PARAMETER_OTHER:
-                param_label = (water_typed or "").strip()
-            elif not locked and water_choice:
-                param_label = water_choice
-        elif choice not in {"Food", "Micro", ""}:
+        if choice:
             from services.parameter_master import (
                 PARAMETER_OTHER,
                 parameter_dropdown_options,
@@ -1106,14 +1041,33 @@ def render_sample_table_toolbar(
             )
 
             param_cell = _cell_text(row.get("Parameters")).strip()
-            listed_options = [""] + parameter_dropdown_options(
-                [PARAMETER_OTHER],
-                current=param_cell,
-            )
+            has_name = bool(_cell_text(row.get("Name of sample")).strip())
+            required = choice == "Food"
+            listed_options = parameter_dropdown_options(current=param_cell)
+            if not required:
+                listed_options = [""] + [
+                    item for item in listed_options if item != ""
+                ]
             default_param, default_param_other = parameter_select_value(
                 param_cell,
                 listed_options,
             )
+            if required and not default_param:
+                for item in listed_options:
+                    if item and item != PARAMETER_OTHER:
+                        default_param = item
+                        default_param_other = ""
+                        break
+            if default_param not in listed_options:
+                default_param = next(
+                    (
+                        item
+                        for item in listed_options
+                        if item and item != PARAMETER_OTHER
+                    ),
+                    listed_options[0] if listed_options else "",
+                )
+                default_param_other = ""
             param_key = f"sample_row_param_{idx}"
             param_other_key = f"sample_row_param_other_{idx}"
             if param_key not in st.session_state:
@@ -1123,11 +1077,15 @@ def render_sample_table_toolbar(
             p1, p2 = st.columns(2)
             with p1:
                 listed_choice = st.selectbox(
-                    f"Parameters for Sr. {sr} (optional)",
+                    f"Parameters for Sr. {sr}"
+                    + (" *" if required else " (optional)"),
                     options=listed_options,
                     key=param_key,
                     disabled=locked,
-                    help="Pick a saved parameter, or Other to type a new name.",
+                    help=(
+                        "FSSAI, Basic Nutrition, Detailed Nutrition, a saved name, "
+                        "or Other. A new word is saved for the next sample."
+                    ),
                 )
             listed_typed = ""
             if listed_choice == PARAMETER_OTHER:
@@ -1138,15 +1096,18 @@ def render_sample_table_toolbar(
                         disabled=locked,
                         placeholder="Type the parameter",
                     )
-            if not locked and listed_choice == PARAMETER_OTHER:
-                param_label = (listed_typed or "").strip()
-            elif not locked and listed_choice:
-                param_label = listed_choice
-        if locked:
-            continue
-        if param_label and param_label != _cell_text(row.get("Parameters")).strip():
-            set_sample_row_text(idx, "Parameters", param_label)
-            st.rerun()
+            if locked:
+                continue
+            if listed_choice == PARAMETER_OTHER:
+                typed_param = (listed_typed or "").strip()
+                if typed_param and typed_param != param_cell:
+                    set_sample_row_text(idx, "Parameters", typed_param)
+                    st.rerun()
+            elif listed_choice != param_cell and (
+                has_name or param_cell or not required
+            ):
+                set_sample_row_text(idx, "Parameters", listed_choice)
+                st.rerun()
 
     if len(records) <= 1:
         return

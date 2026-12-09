@@ -52,7 +52,7 @@ from ui.components import (  # noqa: E402
 from ui.customer_master_panel import render_customer_master_panel  # noqa: E402
 from ui.new_sample_registration_panel import render_new_sample_registration_panel  # noqa: E402
 from ui.reception_save import render_ctr_downloads  # noqa: E402
-from ui.parameters_panel import render_parameters_panel  # noqa: E402
+from ui.parameters_panel import render_methods_panel  # noqa: E402
 from ui.reception_parameter_notices import render_reception_parameter_notices  # noqa: E402
 from ui.test_packages_panel import render_test_packages_panel  # noqa: E402
 
@@ -300,7 +300,7 @@ def main() -> None:
     if workspace == RECEPTION_TAB_REGISTRATION:
         render_test_packages_panel(actor)
     elif workspace == RECEPTION_TAB_PARAMETERS:
-        render_parameters_panel()
+        render_methods_panel()
     elif workspace == RECEPTION_TAB_CUSTOMERS:
         render_customer_master_panel(actor)
     elif workspace == RECEPTION_TAB_NEW:

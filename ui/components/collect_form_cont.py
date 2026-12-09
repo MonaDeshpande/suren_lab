@@ -139,12 +139,6 @@
                     )
                     for key in row_keys
                 },
-                chosen_parameters={
-                    key: str(
-                        st.session_state.get(f"intake_parameter_{sr_no}_{key}", "") or ""
-                    )
-                    for key in row_keys
-                },
                 chosen_remarks={
                     key: str(
                         st.session_state.get(f"intake_remark_{sr_no}_{key}", "") or ""

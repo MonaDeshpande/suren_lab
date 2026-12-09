@@ -359,6 +359,49 @@ def _ensure_blank_line_before_result_table(
     ).strip() == "Result Table:":
         blank = OxmlElement("w:p")
         tbl_el.addnext(blank)
+def _mark_paragraph_bold(paragraph: Paragraph) -> None:
+    """Turn on bold and leave the font and size already on the paragraph."""
+    if not paragraph.runs and (paragraph.text or "").strip():
+        paragraph.add_run(paragraph.text)
+    for run in paragraph.runs:
+        if not (run.text or ""):
+            continue
+        r_pr = run._element.get_or_add_rPr()
+        if r_pr.find(qn("w:b")) is None:
+            r_pr.append(OxmlElement("w:b"))
+        if r_pr.find(qn("w:bCs")) is None:
+            r_pr.append(OxmlElement("w:bCs"))
+
+
+def _test_name_columns(table) -> list[int]:
+    """Summary or 'Name of test' columns. Worksheet reading columns are skipped."""
+    if not table.rows:
+        return []
+    headers = [(cell.text or "").strip().lower() for cell in table.rows[0].cells]
+    if not (_is_summary_table(table) or any("name of test" in header for header in headers)):
+        return []
+    columns: list[int] = []
+    for index, header in enumerate(headers):
+        if "name of test" in header or header in {"parameter", "parameters"}:
+            columns.append(index)
+    return columns
+
+
+def _bold_protocol_test_names(doc: Document) -> None:
+    """Bold worksheet section titles and the test-name column of summary tables."""
+    for paragraph in doc.paragraphs:
+        first = (paragraph.text or "").split("\n", 1)[0].strip()
+        if _is_observation_section_title_line(first):
+            _mark_paragraph_bold(paragraph)
+    for table in doc.tables:
+        for index in _test_name_columns(table):
+            for row in table.rows[1:]:
+                if index >= len(row.cells):
+                    continue
+                for paragraph in row.cells[index].paragraphs:
+                    _mark_paragraph_bold(paragraph)
+
+
 def _normalize_protocol_typography(doc: Document, sample: SampleRecord) -> None:
     """Apply Cambria typography to food-protocol documents (water keeps template fonts)."""
     if normalize_category(sample.category) == CATEGORY_WATER:

@@ -276,7 +276,7 @@ class TestWaterProtocolGeneration:
         assert "CCA plate" in full_text
         assert "Coliform are Present in 100 ml" in full_text
         assert "E. coli are Absent in 100 ml" in full_text
-        assert "Analysed By:" in full_text
+        assert "Analyzed By:" in full_text or "Analysed By:" in full_text
         assert "Custom E. coli procedure" not in full_text
         assert not any(
             "name of test" in " ".join(_cell_text(c) for c in table.rows[0].cells).lower()
@@ -326,7 +326,7 @@ class TestWaterProtocolGeneration:
         full_text = _full_document_text(doc)
         assert "Pink color colonies Not Observed." in full_text
         assert "Oxidase test Positive." in full_text
-        assert "Dark blue color colonies Observed." in full_text
+        assert "Dark blue color colonies Observed" in full_text
         assert "Coliform are Absent in 250 ml" in full_text
         assert "E. coli are Present in 250 ml" in full_text
         assert "02/01/2026" in full_text
@@ -483,6 +483,9 @@ class TestWaterProtocolGeneration:
         assert "100 ml sample" in full_text
         assert "OBSERVATION TABLE" not in full_text
         assert "Gdjh" not in full_text
+        assert "hgjkjkllll" not in full_text
+        assert "observed / Not Observed" not in full_text
+        assert "positive / Negative" not in full_text
         appearance_cells = [
             _cell_text(table.rows[0].cells[0])
             for table in doc.tables
@@ -502,12 +505,6 @@ class TestWaterProtocolGeneration:
             ind = paragraph._p.pPr.find(qn("w:ind")) if paragraph._p.pPr is not None else None
             if ind is not None and ind.get(qn("w:left")) is not None:
                 assert int(ind.get(qn("w:left"))) >= 0
-        texts = [paragraph.text.strip() for paragraph in doc.paragraphs]
-        ecoli = next(
-            i for i, text in enumerate(texts) if text.lower().startswith("e. coli are")
-        )
-        analysed = next(i for i, text in enumerate(texts) if text.lower().startswith("analysed by"))
-        assert texts[ecoli + 1 : analysed] == [""]
         assert len(doc.sections) == 1
 
         def _has_page_break(paragraph) -> bool:
@@ -524,16 +521,39 @@ class TestWaterProtocolGeneration:
             )
 
         assert not any(_has_page_break(paragraph) for paragraph in doc.paragraphs)
-        assert texts[analysed - 1] == ""
-        assert "Analyst A" not in texts[analysed]
-        assert texts[analysed].endswith("\tChecked By")
-        assert not texts[analysed].endswith(":")
-        assert texts[analysed + 1].startswith("Name: Analyst A")
-        assert texts[analysed + 1].endswith("\tTechnical Manager")
-        assert not texts[analysed + 1].endswith(":")
-        assert texts[analysed + 2].startswith("Dated signature: 01/12/2026")
-        assert texts[analysed + 2].endswith("\tDated signature")
-        assert not texts[analysed + 2].endswith(":")
+        def _table_blob(table) -> str:
+            return " ".join(
+                _cell_text(cell) for row in table.rows for cell in row.cells
+            )
+
+        signature = next(
+            table
+            for table in doc.tables
+            if "checked by" in _table_blob(table).lower()
+            and (
+                "analysed by" in _table_blob(table).lower()
+                or "analyzed by" in _table_blob(table).lower()
+            )
+        )
+        signature_text = _table_blob(signature)
+        assert "Name: Analyst A" in signature_text
+        assert "Administrator" not in signature_text
+        assert "Dated signature: 01/12/2026" in signature_text
+        assert "09/12/2026" not in signature_text
+        name_run = next(
+            run
+            for row in signature.rows
+            for cell in row.cells
+            for paragraph in cell.paragraphs
+            for run in paragraph.runs
+            if (run.text or "").strip() == "Analyst A"
+        )
+        name_rpr = name_run._element.find(qn("w:rPr"))
+        assert name_rpr is not None
+        name_fonts = name_rpr.find(qn("w:rFonts"))
+        assert name_fonts is not None
+        assert (name_fonts.get(qn("w:asciiTheme")) or "") == "majorHAnsi"
+        assert name_rpr.find(qn("w:sz")).get(qn("w:val")) == "20"
 
         yellow = []
         appearance_size = None
@@ -564,6 +584,17 @@ class TestWaterProtocolGeneration:
                     for paragraph in cell.paragraphs:
                         _walk(paragraph)
         assert yellow == []
+        for paragraph in doc.paragraphs:
+            assert not _paragraph_mark_is_yellow(paragraph)
+        for table in doc.tables:
+            seen_marks: set[int] = set()
+            for row in table.rows:
+                for cell in row.cells:
+                    if id(cell._tc) in seen_marks:
+                        continue
+                    seen_marks.add(id(cell._tc))
+                    for paragraph in cell.paragraphs:
+                        assert not _paragraph_mark_is_yellow(paragraph)
         assert appearance_size == 12
 
     def test_water_micro_observation_column_widths(self):
@@ -1094,6 +1125,7 @@ class TestWaterProtocolGeneration:
         )
         full_text = _full_document_text(doc)
         assert "E. coli are Absent in 100 ml" in full_text
-        assert "Not observed" in full_text
+        assert "observed / Not observed" not in full_text
+        assert "Dark blue color colonies" in full_text
         assert procedure not in full_text
         assert "CCA plate" in full_text

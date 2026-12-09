@@ -236,6 +236,62 @@ def format_micro_quantitative_scientific(product: float) -> str:
         mantissa = 1.0
         exp += 1
     return f"{mantissa:.1f} x 10{_int_to_superscript(exp)}"
+def _format_typed_micro_scientific(comparator: str, mantissa: str, exp: int) -> str:
+    """Keep the typed mantissa and render the exponent as a superscript."""
+    return f"{comparator}{mantissa} x 10{_int_to_superscript(exp)}"
+def _superscript_exp_to_int(sup: str) -> int | None:
+    plain = sup.translate(str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻", "0123456789-"))
+    if not plain or plain == "-":
+        return None
+    try:
+        return int(plain)
+    except ValueError:
+        return None
+def normalize_micro_result_text(text: str) -> str:
+    """Turn 3.0*10^3, 3.0 x 10^3, or 3.0e3 into 3.0 x 10³.
+
+    The mantissa is kept as typed. A leading comparator is kept.
+    Plain results such as Absent or < 10 are unchanged.
+    """
+    import re
+
+    raw = text.strip()
+    if not raw:
+        return raw
+    cmp_man = r"(?P<cmp><=|>=|≤|≥|<|>)?\s*(?P<man>\d+(?:\.\d+)?)"
+    already = re.fullmatch(
+        rf"\s*{cmp_man}\s*[x×X]\s*10\s*(?P<sup>[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+)\s*",
+        raw,
+    )
+    if already:
+        exp = _superscript_exp_to_int(already.group("sup"))
+        if exp is not None:
+            return _format_typed_micro_scientific(
+                already.group("cmp") or "",
+                already.group("man"),
+                exp,
+            )
+    sci = re.fullmatch(
+        rf"\s*{cmp_man}\s*[*x×X]\s*10\s*\^\s*(?P<exp>[+-]?\d+)\s*",
+        raw,
+    )
+    if sci:
+        return _format_typed_micro_scientific(
+            sci.group("cmp") or "",
+            sci.group("man"),
+            int(sci.group("exp")),
+        )
+    enot = re.fullmatch(
+        rf"\s*{cmp_man}\s*[eE]\s*(?P<exp>[+-]?\d+)\s*",
+        raw,
+    )
+    if enot:
+        return _format_typed_micro_scientific(
+            enot.group("cmp") or "",
+            enot.group("man"),
+            int(enot.group("exp")),
+        )
+    return raw
 def _calc_micro_result(inputs: dict, _ctx: dict) -> tuple[str, Optional[float]]:
     """Micro tests: value, quantitative (colony × dilution), or qualitative."""
     mode = str(inputs.get("answer_mode") or MICRO_ANSWER_MODE_VALUE).strip().lower()
@@ -268,7 +324,7 @@ def _calc_micro_result(inputs: dict, _ctx: dict) -> tuple[str, Optional[float]]:
     ).strip()
     if not text:
         raise ValueError("Missing value: result_value")
-    return text, None
+    return normalize_micro_result_text(text), None
 WATER_TOTAL_COLIFORM_DEFAULT_PROCEDURE = (
     "Filter 100 ml of the Water sample to be using a membrane filter on "
     "membrane filter assembly. Place the filter on the HiCrome Coliform agar "

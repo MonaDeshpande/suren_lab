@@ -128,57 +128,6 @@ def _package_panel_select_label(
         f"#{pkg_id} — {product} — test package "
         f"(v{version}, WL:{wl_count} / NWL:{nwl_count})"
     )
-def _food_parameters_label_for_row(sr_no: int, row: dict) -> str:
-    """Parameters (CTR column) for a Food row — stored per-row outside the table."""
-    from services.parameter_master import parameter_dropdown_options
-    from services.test_packages import CTR_PARAMETER_OPTIONS
-
-    key = f"food_parameters_{sr_no}"
-    if key in st.session_state:
-        return str(st.session_state.get(key) or "").strip()
-    existing = _cell_text(row.get("Parameters")).strip()
-    if existing:
-        return existing
-    options = parameter_dropdown_options(list(CTR_PARAMETER_OPTIONS))
-    return options[0] if options else ""
-def _render_food_parameters_for_row(
-    *,
-    sr_no: int,
-    row: dict,
-    locked: bool,
-) -> str:
-    """Per-row Parameters select (printed on CTR). Returns selected label."""
-    from services.parameter_master import parameter_dropdown_options
-    from services.test_packages import CTR_PARAMETER_OPTIONS, CTR_PARAMETER_OTHER
-
-    key = f"food_parameters_{sr_no}"
-    existing = _cell_text(row.get("Parameters")).strip()
-    if key not in st.session_state:
-        st.session_state[key] = existing or CTR_PARAMETER_OPTIONS[0]
-    current = str(st.session_state.get(key) or existing or "")
-    options = parameter_dropdown_options(list(CTR_PARAMETER_OPTIONS), current=current)
-    label = st.selectbox(
-        "Parameters (printed on CTR) *",
-        options=options,
-        key=key,
-        disabled=locked,
-        help=(
-            "FSSAI, Basic Nutrition, Detailed Nutrition, a previously saved name, or Other. "
-            "Printed in the CTR Parameters column only (does not limit which tests you can select)."
-        ),
-    )
-    st.caption(
-        "Parameters is CTR labeling only. **Tests** below are chosen from the **full food catalog** "
-        "(not limited by Basic vs Detailed Nutrition)."
-    )
-    if label == CTR_PARAMETER_OTHER:
-        st.text_input(
-            "Parameters text for CTR *",
-            key=f"parameters_other_{sr_no}",
-            disabled=locked,
-            help="Custom text printed in the Parameters column when Other is selected.",
-        )
-    return str(label or "").strip()
 def _render_food_sample_package_block(
     *,
     sr_no: int,
@@ -199,7 +148,7 @@ def _render_food_sample_package_block(
     if normalize_category(filter_category) != CATEGORY_FOOD:
         return None
 
-    _ = parameters_label  # CTR Parameters label is chosen per-row above this block.
+    _ = parameters_label  # Parameters are chosen under the sample row.
 
     extra = f" + {custom_count} custom" if custom_count else ""
     pkg_id = _package_id_for_applied_row(sr_no)
@@ -600,14 +549,54 @@ def _apply_queued_sample_test_edits(
     st.session_state[inactive_key] = inactive
 
 
-def _intake_test_label_options(test_keys: list[str]) -> tuple[list[str], dict[str, str]]:
-    """Map catalog keys to multiselect labels for intake."""
-    from services.protocols.test_catalog import get_test, test_select_label
+def intake_test_row_label(test_name: str, method: str = "") -> str:
+    """Test name first, then the method. A blank method leaves the test name."""
+    name = (test_name or "").strip()
+    method_text = (method or "").strip()
+    if method_text:
+        return f"{name} — {method_text}"
+    return name
 
+
+def _current_method_text(sr_no: int, test_key: str) -> str:
+    """Chosen method for this sample, or the catalog method when none is chosen."""
+    from services.protocols.test_catalog import get_test
+    from ui.test_method_rows import _choice_key
+
+    state_key = _choice_key(sr_no, test_key)
+    if state_key in st.session_state:
+        chosen = str(st.session_state.get(state_key) or "").strip()
+        if chosen:
+            return chosen
+    try:
+        return (get_test(test_key).method or "").strip()
+    except KeyError:
+        return ""
+
+
+def _intake_test_label_options(test_keys: list[str]) -> tuple[list[str], dict[str, str]]:
+    """Map catalog keys to multiselect labels for intake.
+
+    The chip is the test name. Method and key stay off the chip so the
+    selected tags fit on the page. A repeated name keeps the key so the
+    label still identifies one test.
+    """
+    from services.protocols.test_catalog import get_test
+
+    named: list[tuple[str, str]] = []
+    for key in test_keys:
+        try:
+            name = get_test(key).name
+        except KeyError:
+            name = key
+        named.append((key, name))
+    counts: dict[str, int] = {}
+    for _, name in named:
+        counts[name] = counts.get(name, 0) + 1
     labels: list[str] = []
     label_to_key: dict[str, str] = {}
-    for key in test_keys:
-        label = f"{test_select_label(get_test(key))}  ({key})"
+    for key, name in named:
+        label = name if counts[name] == 1 else f"{name} ({key})"
         labels.append(label)
         label_to_key[label] = key
     return labels, label_to_key
@@ -688,7 +677,10 @@ def _render_sample_test_remove_controls(
             "Remove a test from this sample only. The selected package keeps its full list."
         )
         for key, scope in rows:
-            label = _intake_test_display_name(key)
+            label = intake_test_row_label(
+                _intake_test_display_name(key),
+                _current_method_text(sr_no, key),
+            )
             if fmt_key == report_both:
                 prefix = "With logo: " if scope == _SCOPE_WITH_LOGO else "Without logo: "
                 label = f"{prefix}{label}"
@@ -724,7 +716,11 @@ def _render_sample_test_remove_controls(
         )
         name_col, action_col = st.columns([4, 1])
         with name_col:
-            st.write(f"{_intake_test_display_name(key)} ({scope_label})")
+            shown = intake_test_row_label(
+                _intake_test_display_name(key),
+                _current_method_text(sr_no, key),
+            )
+            st.write(f"{shown} ({scope_label})")
         with action_col:
             if st.button(
                 "Restore",
@@ -819,6 +815,16 @@ def _render_food_intake_test_selection(
 
     selected_wl = _selected_keys(f"intake_wl_keys_{sr_no}", wl_key, wl_map)
     selected_nwl = _selected_keys(f"intake_nwl_keys_{sr_no}", nwl_key, nwl_map)
+
+    def _replace_stale_chip_labels(
+        label_key: str, selected: list[str], label_map: dict[str, str]
+    ) -> None:
+        stored = [label for label in (st.session_state.get(label_key) or []) if label]
+        if stored and any(label not in label_map for label in stored):
+            st.session_state[label_key] = _test_keys_to_labels(selected, label_map)
+
+    _replace_stale_chip_labels(wl_key, selected_wl, wl_map)
+    _replace_stale_chip_labels(nwl_key, selected_nwl, nwl_map)
     _render_sample_test_remove_controls(
         sr_no=sr_no,
         wl_keys=selected_wl,
@@ -869,24 +875,31 @@ def _render_food_intake_test_selection(
             st.session_state[f"intake_pending_clear_package_{sr_no}"] = True
             st.rerun()
 
+    preview_key = f"intake_formula_preview_{sr_no}"
     preview_catalog = sorted(set(catalog_wl) | set(catalog_nwl))
-    preview_pick = st.selectbox(
+    with st.expander(
         "View formula (does not select the test)",
-        options=[""] + preview_catalog,
-        format_func=lambda k: "— choose a test —" if not k else get_test(k).name,
-        key=f"intake_formula_preview_{sr_no}",
-        disabled=locked,
-    )
-    if preview_pick:
-        from services.protocols.test_catalog import get_test
-
-        _render_intake_formula_preview([preview_pick], caption="Selected test definition")
-    selected_for_preview = sorted(set(wl_keys) | set(nwl_keys))
-    if selected_for_preview:
-        _render_intake_formula_preview(
-            selected_for_preview,
-            caption="Formulas for tests currently selected above",
+        expanded=bool(str(st.session_state.get(preview_key) or "").strip()),
+    ):
+        preview_pick = st.selectbox(
+            "View formula (does not select the test)",
+            options=[""] + preview_catalog,
+            format_func=lambda k: "— choose a test —" if not k else get_test(k).name,
+            key=preview_key,
+            disabled=locked,
         )
+        if preview_pick:
+            from services.protocols.test_catalog import get_test
+
+            _render_intake_formula_preview(
+                [preview_pick], caption="Selected test definition"
+            )
+        selected_for_preview = sorted(set(wl_keys) | set(nwl_keys))
+        if selected_for_preview:
+            _render_intake_formula_preview(
+                selected_for_preview,
+                caption="Formulas for tests currently selected above",
+            )
 
     overlap = set(wl_keys) & set(nwl_keys)
     if overlap:

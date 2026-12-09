@@ -40,7 +40,7 @@ def render_db_status(ok: bool, message: str) -> None:
         unsafe_allow_html=True,
     )
 RECEPTION_TAB_REGISTRATION = "Sample registration"
-RECEPTION_TAB_PARAMETERS = "Parameters"
+RECEPTION_TAB_PARAMETERS = "Method of analysis"
 RECEPTION_TAB_CUSTOMERS = "Customers"
 RECEPTION_TAB_NEW = "New sample registration"
 RECEPTION_TAB_EDIT = "Edit existing request"

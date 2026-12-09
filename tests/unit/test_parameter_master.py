@@ -1,4 +1,4 @@
-"""Custom parameter names merge with built-in labels and are not stored twice."""
+"""Sample parameter names come from the database list, with Other last."""
 
 from __future__ import annotations
 
@@ -17,10 +17,9 @@ from services.requests import SampleRow, _resolve_sample_tests
 from services.test_packages import ctr_parameters_select_value
 
 
-def test_merge_puts_builtins_first_and_skips_saved_builtins():
+def test_merge_puts_pinned_names_first():
     options = merge_parameter_options(
-        ["FSSAI", "Basic Nutrition", "Detailed Nutrition", "Other"],
-        ["Borewell", "FSSAI", "borewell"],
+        ["Borewell", "FSSAI", "Detailed Nutrition", "Basic Nutrition", "borewell"],
     )
     assert options == [
         "FSSAI",
@@ -31,14 +30,17 @@ def test_merge_puts_builtins_first_and_skips_saved_builtins():
     ]
 
 
-def test_dropdown_appends_saved_names(monkeypatch):
+def test_dropdown_uses_saved_names_and_keeps_an_older_value(monkeypatch):
     monkeypatch.setattr(
         "services.parameter_master.custom_parameter_labels",
-        lambda **_kwargs: ["Heavy metals", "Potability"],
+        lambda **_kwargs: [
+            "FSSAI",
+            "Basic Nutrition",
+            "Detailed Nutrition",
+            "Heavy metals",
+        ],
     )
-    options = parameter_dropdown_options(
-        ["FSSAI", "Basic Nutrition", "Detailed Nutrition", "Other"]
-    )
+    options = parameter_dropdown_options()
     assert options == [
         "FSSAI",
         "Basic Nutrition",
@@ -46,14 +48,26 @@ def test_dropdown_appends_saved_names(monkeypatch):
         "Heavy metals",
         "Other",
     ]
+    with_old = parameter_dropdown_options(current="Potability")
+    assert with_old == [
+        "FSSAI",
+        "Basic Nutrition",
+        "Detailed Nutrition",
+        "Heavy metals",
+        "Potability",
+        "Other",
+    ]
     assert parameter_select_value("Heavy metals", options) == ("Heavy metals", "")
     assert parameter_select_value("NPK", options) == ("Other", "NPK")
 
 
-def test_builtins_are_not_stored():
-    assert is_builtin_parameter("Potability")
-    assert is_builtin_parameter(" basic nutrition ")
-    assert remember_custom_parameter("FSSAI") == "FSSAI"
+def test_other_is_not_stored_and_standard_names_are():
+    assert is_builtin_parameter("Other")
+    assert is_builtin_parameter(" other ")
+    assert not is_builtin_parameter("FSSAI")
+    assert not is_builtin_parameter(" basic nutrition ")
+    assert not is_builtin_parameter("Potability")
+    assert remember_custom_parameter("Other") == "Other"
     assert remember_custom_parameter("  ") == ""
     with pytest.raises(ValueError):
         get_or_create_parameter("Other")

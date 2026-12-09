@@ -219,6 +219,41 @@ def test_remark_prints_only_when_reception_entered_one():
     assert rows[2].cells[3].text == "Check colour"
 
 
+def test_water_form_keeps_thirteen_tests_without_a_trailing_blank_page():
+    from services.protocols.test_catalog import CATEGORY_WATER, default_test_keys_for_category
+
+    doc = _open(
+        _request(
+            [
+                _sample(
+                    sample_name="Drinking Water",
+                    category=CATEGORY_WATER,
+                    test_keys=default_test_keys_for_category(CATEGORY_WATER),
+                    chosen_parameters={},
+                    chosen_methods={},
+                )
+            ]
+        )
+    )
+    rows = _test_data_rows(doc)
+    assert len(rows) == 13
+    assert rows[0].cells[1].text.startswith("pH")
+    assert rows[-1].cells[1].text == "E. coli"
+    body = doc.element.body
+    sect = body.find(qn("w:sectPr"))
+    last = sect.getprevious() if sect is not None else body[-1]
+    last_text = "".join((node.text or "") for node in last.iter(qn("w:t"))).strip()
+    assert last_text
+    hard_breaks = 0
+    for paragraph in body.iter(qn("w:p")):
+        for br in paragraph.findall(".//" + qn("w:br")):
+            if br.get(qn("w:type")) == "page":
+                hard_breaks += 1
+    assert hard_breaks == 0
+    height = rows[0]._tr.find(qn("w:trPr")).find(qn("w:trHeight"))
+    assert height.get(qn("w:hRule")) == "exact"
+
+
 def test_one_form_per_sample():
     second = _sample(sr_no=2, sample_name="pickle", test_keys=["moisture"])
     doc = _open(_request([_sample(), second]))

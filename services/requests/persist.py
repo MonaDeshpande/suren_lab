@@ -220,10 +220,8 @@ def save_test_request(
                     sample.chosen_methods,
                     sample.named_pending_tests,
                 )
-                from services.test_parameters import persist_sample_parameters
                 from services.test_remarks import persist_sample_remarks
 
-                persist_sample_parameters(cur, new_id, sample.chosen_parameters)
                 persist_sample_remarks(cur, new_id, sample.chosen_remarks)
                 saved_samples.append(sample)
 
@@ -405,11 +403,9 @@ def get_test_request(request_id: int) -> Optional[TestRequestData]:
         )
 
     from services.test_methods import attach_to_samples
-    from services.test_parameters import attach_parameters_to_samples
     from services.test_remarks import attach_remarks_to_samples
 
     attach_to_samples(samples)
-    attach_parameters_to_samples(samples)
     attach_remarks_to_samples(samples)
 
     return TestRequestData(
@@ -850,12 +846,8 @@ def update_test_request(
                         sample.chosen_methods,
                         sample.named_pending_tests,
                     )
-                    from services.test_parameters import persist_sample_parameters
                     from services.test_remarks import persist_sample_remarks
 
-                    persist_sample_parameters(
-                        cur, sample.id, sample.chosen_parameters
-                    )
                     persist_sample_remarks(cur, sample.id, sample.chosen_remarks)
                     saved_samples.append(sample)
                 else:
@@ -923,10 +915,8 @@ def update_test_request(
                         sample.chosen_methods,
                         sample.named_pending_tests,
                     )
-                    from services.test_parameters import persist_sample_parameters
                     from services.test_remarks import persist_sample_remarks
 
-                    persist_sample_parameters(cur, new_id, sample.chosen_parameters)
                     persist_sample_remarks(cur, new_id, sample.chosen_remarks)
                     saved_samples.append(sample)
 

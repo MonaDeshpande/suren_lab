@@ -46,6 +46,17 @@ def test_default_customer_sample_id_food_uses_sample_name():
     assert default_customer_sample_id_for_report(_sample()) == "Jaggery"
 
 
+def test_default_customer_sample_id_micro_uses_sample_name_not_test_list():
+    test_list = "Total Plate Count, T.coliform, E. Coli"
+    sample = _sample(
+        category="micro",
+        sample_name="Paneer Gravy",
+        parameters=test_list,
+        tests_json=json.dumps(["total_plate_count", "t_coliform", "e_coli"]),
+    )
+    assert default_customer_sample_id_for_report(sample) == "Paneer Gravy"
+
+
 def test_default_reviewer_report_fields_prefill_from_reception():
     header = ProtocolHeader(sample_id=1)
     fields = default_reviewer_report_fields(_sample(), header)

@@ -513,15 +513,6 @@ def save_test_result(
         sample_id,
         details=f"{test.key}={display}",
     )
-    if "parameter_override" in form_inputs:
-        from services.test_parameters import record_analyst_parameter
-
-        record_analyst_parameter(
-            sample_id,
-            tk,
-            test.name,
-            str(form_inputs.get("parameter_override") or ""),
-        )
     return TestResultRow(
         test_key=tk,
         test_name=test.name,

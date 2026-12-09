@@ -422,7 +422,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_sample_condition_master_normalized
     WHERE is_active = TRUE;
 
 -- ---------------------------------------------------------------------------
--- parameter_master  (Reception parameter dropdown; built-in labels stay in code)
+-- parameter_master  (sample Parameters dropdown: FSSAI, nutrition, and custom words)
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS parameter_master (
     id              SERIAL PRIMARY KEY,

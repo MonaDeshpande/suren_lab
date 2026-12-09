@@ -586,6 +586,7 @@ def fill_protocol_docx_bytes(
     if is_food_house_style:
         _ensure_blank_line_before_result_table(doc, sample)
         _normalize_protocol_typography(doc, sample)
+        _bold_protocol_test_names(doc)
         _right_align_food_worksheet_readings(doc)
     if not is_water and not is_food_house_style:
         _blank_director_approval(doc)
@@ -616,6 +617,7 @@ def fill_protocol_docx_bytes(
             _normalize_food_protocol_footer_layout(doc)
         _apply_protocol_table_borders(doc, water=False)
         append_protocol_disclaimer(doc, header)
+        _bold_protocol_test_names(doc)
 
     if not is_water:
         from services.docx_layout import finalize_docx_document

@@ -86,6 +86,7 @@ class TestReceptionTabs:
     def test_five_tab_labels(self):
         assert len(RECEPTION_TABS) == 5
         assert RECEPTION_TAB_REGISTRATION in RECEPTION_TABS
+        assert RECEPTION_TAB_PARAMETERS == "Method of analysis"
         assert RECEPTION_TAB_PARAMETERS in RECEPTION_TABS
         assert RECEPTION_TAB_CUSTOMERS in RECEPTION_TABS
         assert RECEPTION_TAB_NEW in RECEPTION_TABS
@@ -246,13 +247,19 @@ class TestIntakeTestLabelScopes:
         assert wl_map[wl_labels[0]] in resolved.test_keys_with_logo
         assert nwl_map[nwl_labels[0]] in resolved.test_keys_without_logo
 
-    def test_intake_labels_include_method_and_key(self):
-        from ui.components.food_package_ui import _intake_test_label_options
+    def test_intake_labels_are_the_test_name(self):
+        from ui.components.food_package_ui import (
+            _intake_test_label_options,
+            intake_test_row_label,
+        )
 
         labels, label_map = _intake_test_label_options(["moisture"])
-        assert len(labels) == 1
-        assert "(moisture)" in labels[0]
-        assert label_map[labels[0]] == "moisture"
+        assert labels == ["Moisture"]
+        assert label_map["Moisture"] == "moisture"
+        assert intake_test_row_label("Appearance", "Visual observation") == (
+            "Appearance — Visual observation"
+        )
+        assert intake_test_row_label("Carbohydrate", "  ") == "Carbohydrate"
 
 
 class TestResolvedPackageSavedKeys:
@@ -373,7 +380,7 @@ class TestPerSampleTestRemoval:
         assert "intake_pending_remove_3" not in state
         assert state["intake_inactive_keys_3"] == []
         assert all("protein" not in label for label in state["intake_wl_labels_3"])
-        assert any("moisture" in label for label in state["intake_wl_labels_3"])
+        assert state["intake_wl_labels_3"] == ["Moisture"]
 
     def test_queued_package_clear_updates_labels_before_widgets(self):
         from ui import components as ui_components

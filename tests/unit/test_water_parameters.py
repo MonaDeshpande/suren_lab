@@ -53,11 +53,22 @@ def test_potability_and_typed_other_resolve_to_those_labels():
     assert tests_to_perform != parameters_display
     assert ctr_parameters_display(sample) == "Borewell"
 
-    potability = SampleRow(
+    blank = SampleRow(
         sr_no=1,
         sample_name="Tap",
         category=CATEGORY_WATER,
         parameters="",
+        test_keys=list(keys),
+    )
+    _keys, label, tests, *_rest = _resolve_sample_tests(blank, CATEGORY_WATER)
+    assert label == ""
+    assert tests == tests_to_perform
+
+    potability = SampleRow(
+        sr_no=1,
+        sample_name="Tap",
+        category=CATEGORY_WATER,
+        parameters=WATER_PARAMETER_POTABILITY,
         test_keys=list(keys),
     )
     _keys, label, tests, *_rest = _resolve_sample_tests(potability, CATEGORY_WATER)

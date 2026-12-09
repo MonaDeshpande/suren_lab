@@ -700,7 +700,6 @@ def main() -> None:
             from services.catalog_specs import get_spec as get_catalog_spec
 
             cat_spec = get_catalog_spec(choice)
-            fixed_unit = bool(cat_spec and not cat_spec.unit_editable)
             default_unit = ""
             if prior_row and (prior_row.unit or "").strip():
                 default_unit = prior_row.unit.strip()
@@ -757,39 +756,16 @@ def main() -> None:
                     value=default_method,
                     key=f"micro_method_{choice}",
                 )
-                from services.test_parameters import sample_parameter_snapshot
-
-                micro_inputs["parameter_override"] = st.text_input(
-                    "Parameter",
-                    value=sample_parameter_snapshot(selected.id, choice),
-                    key=f"micro_parameter_{selected.id}_{choice}",
-                    help=(
-                        "Use the parameter reception set for this sample. "
-                        "If you change it, reception is asked to regenerate the CTR."
-                    ),
-                )
                 if answer_mode == "value":
                     micro_inputs["result_value"] = st.text_input(
                         "Result",
                         value=str(default_value or ""),
                         key=f"micro_val_{choice}",
-                        help="Enter the final result as it should appear in the protocol.",
+                        help=(
+                            "Type 3.0*10^3; it is saved as 3.0 x 10³. "
+                            "The unit is entered in the Unit field."
+                        ),
                     )
-                    if fixed_unit:
-                        unit_display = (cat_spec.default_unit if cat_spec else "") or "cfu/gm"
-                        st.text_input(
-                            "Unit",
-                            value=unit_display,
-                            disabled=True,
-                            key=f"micro_unit_ro_{choice}",
-                        )
-                        micro_inputs["result_unit"] = unit_display
-                    else:
-                        micro_inputs["result_unit"] = st.text_input(
-                            "Unit",
-                            value=str(default_unit or ""),
-                            key=f"micro_unit_{choice}",
-                        )
                 elif answer_mode == "quantitative":
                     st.info("**Formula:** Number of Colony X Dilution Factor")
                     micro_inputs["colony_count"] = st.text_input(
@@ -802,21 +778,6 @@ def main() -> None:
                         value=default_dilution,
                         key=f"micro_dilution_{choice}",
                     )
-                    if fixed_unit:
-                        unit_display = (cat_spec.default_unit if cat_spec else "") or "cfu/gm"
-                        st.text_input(
-                            "Unit",
-                            value=unit_display,
-                            disabled=True,
-                            key=f"micro_unit_ro_{choice}",
-                        )
-                        micro_inputs["result_unit"] = unit_display
-                    else:
-                        micro_inputs["result_unit"] = st.text_input(
-                            "Unit",
-                            value=str(default_unit or ""),
-                            key=f"micro_unit_{choice}",
-                        )
                 else:
                     qual_choices = ["Present", "Absent"]
                     qual_idx = (
@@ -829,6 +790,12 @@ def main() -> None:
                         options=qual_choices,
                         index=qual_idx,
                         key=f"micro_qual_{choice}",
+                    )
+                if answer_mode != "qualitative":
+                    micro_inputs["result_unit"] = st.text_input(
+                        "Unit",
+                        value=str(default_unit or ""),
+                        key=f"micro_unit_{choice}",
                     )
                 save_micro = st.form_submit_button(
                     "Calculate & save result", type="primary", use_container_width=True
@@ -871,21 +838,8 @@ def main() -> None:
                 shared = str(sheet_prior.get("filter_volume_ml") or "").strip()
                 return shared or "100"
 
-            from services.test_parameters import sample_parameter_snapshot
-
             with st.form("water_micro_sheet_form"):
                 st.markdown("#### Water micro observation")
-                water_parameters: dict[str, str] = {}
-                for micro_key in WATER_MICRO_TEST_KEYS:
-                    water_parameters[micro_key] = st.text_input(
-                        f"Parameter — {get_test(micro_key).name}",
-                        value=sample_parameter_snapshot(selected.id, micro_key),
-                        key=f"wm_parameter_{selected.id}_{micro_key}",
-                        help=(
-                            "Use the parameter reception set for this sample. "
-                            "If you change it, reception is asked to regenerate the CTR."
-                        ),
-                    )
                 coliform_volume = st.text_input(
                     "Coliform — sample filtered (ml)",
                     value=_prior_volume("coliform_volume_ml"),
@@ -957,9 +911,6 @@ def main() -> None:
                     saved_bits = []
                     for micro_key in WATER_MICRO_TEST_KEYS:
                         payload = dict(shared)
-                        payload["parameter_override"] = str(
-                            water_parameters.get(micro_key) or ""
-                        )
                         row = save_test_result(
                             selected.id,
                             micro_key,
@@ -1076,17 +1027,6 @@ def main() -> None:
                     "Method of Analysis",
                     value=default_method,
                     key=f"method_{choice}_{selected.id}_{_formula_version_key}",
-                )
-                from services.test_parameters import sample_parameter_snapshot
-
-                inputs["parameter_override"] = st.text_input(
-                    "Parameter",
-                    value=sample_parameter_snapshot(selected.id, choice),
-                    key=f"parameter_{choice}_{selected.id}_{_formula_version_key}",
-                    help=(
-                        "Use the parameter reception set for this sample. "
-                        "If you change it, reception is asked to regenerate the CTR."
-                    ),
                 )
                 if choice == "appearance":
                     ws_stored = (

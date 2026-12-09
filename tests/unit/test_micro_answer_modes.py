@@ -36,6 +36,21 @@ class TestCalcMicroResultModes:
     def test_value_mode_legacy(self):
         assert self._calc({"result_value": "3.0 x 10³"}) == "3.0 x 10³"
 
+    def test_value_star_notation(self):
+        assert self._calc({"result_value": "3.0*10^3"}) == "3.0 x 10³"
+
+    def test_value_spaced_and_e_notation(self):
+        assert self._calc({"result_value": "3.0 x 10^3"}) == "3.0 x 10³"
+        assert self._calc({"result_value": "3.0e3"}) == "3.0 x 10³"
+
+    def test_value_keeps_comparator_and_typed_mantissa(self):
+        assert self._calc({"result_value": "<1.0*10^1"}) == "<1.0 x 10¹"
+        assert self._calc({"result_value": "3*10^3"}) == "3 x 10³"
+
+    def test_value_plain_text_unchanged(self):
+        assert self._calc({"result_value": "Absent"}) == "Absent"
+        assert self._calc({"result_value": "< 10"}) == "< 10"
+
     def test_quantitative_mode(self):
         assert self._calc(
             {

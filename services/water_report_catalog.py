@@ -207,6 +207,44 @@ def method_for_key(key: str) -> str:
     return WATER_REPORT_METHOD_LABELS.get(key, "")
 
 
+def water_section_completion(
+    selected_keys: list[str],
+    results: list,
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    """Missing chemical names, done chemical names, missing micro names, done micro names.
+
+    Chemical covers the IS 10500 rows on the water report, including odor and
+    turbidity. Micro covers Total Coliform and E. coli when reception asked for them.
+    A test is done when the analyst saved a result.
+    """
+    selected = set(selected_keys)
+    by_key = {getattr(row, "test_key", ""): row for row in results}
+
+    def _done(key: str) -> bool:
+        row = by_key.get(key)
+        if row is None:
+            return False
+        if str(getattr(row, "result_value", "") or "").strip():
+            return True
+        inputs = getattr(row, "inputs", None) or {}
+        return bool(str(inputs.get("result_obs") or "").strip())
+
+    def _label(key: str) -> str:
+        if key == "water_total_coliform":
+            return "Total Coliform"
+        if key == "water_e_coli":
+            return "E. coli"
+        return report_name_for_key(key).replace("\n", " ")
+
+    chemical = [key for key in WATER_REPORT_ALL_CATALOG_KEYS if key in selected]
+    micro = [key for key in ("water_total_coliform", "water_e_coli") if key in selected]
+    chemical_missing = [_label(key) for key in chemical if not _done(key)]
+    chemical_done = [_label(key) for key in chemical if _done(key)]
+    micro_missing = [_label(key) for key in micro if not _done(key)]
+    micro_done = [_label(key) for key in micro if _done(key)]
+    return chemical_missing, chemical_done, micro_missing, micro_done
+
+
 def report_name_for_key(key: str) -> str:
     from services.catalog_specs import get_spec
 

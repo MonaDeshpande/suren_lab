@@ -289,6 +289,7 @@ def build_generation_params(
             checked_by_role=check_role,
             limits_by_test_key=micro_limits,
             method_by_test_key=micro_methods,
+            tests_processed=str(get_field("tests_processed", sample_code) or ""),
         )
 
     disclaimer_raw = str(get_field("disclaimer", sample_code) or "")

@@ -31,6 +31,19 @@ def _test_label(test_key: str) -> str:
         return test_key
 
 
+def method_section_open(sr_no: int, test_keys: list[str]) -> bool:
+    """Open when this sample already has a chosen method on a selected test."""
+    seen: set[str] = set()
+    for raw in test_keys:
+        test_key = (raw or "").strip()
+        if not test_key or test_key in seen:
+            continue
+        seen.add(test_key)
+        if str(st.session_state.get(_choice_key(sr_no, test_key), "") or "").strip():
+            return True
+    return False
+
+
 def render_test_method_rows(sr_no: int, test_keys: list[str], *, locked: bool) -> None:
     """One method control per selected test. Blank is allowed."""
     keys = []
@@ -44,7 +57,6 @@ def render_test_method_rows(sr_no: int, test_keys: list[str], *, locked: bool) -
     if not keys:
         return
 
-    st.markdown("**Method for each test**")
     st.caption(
         "Leave a method blank when it is not needed. "
         "A method you add is saved on that test and shown the next time it is selected."

@@ -22,6 +22,19 @@ def _test_label(test_key: str) -> str:
         return test_key
 
 
+def remark_section_open(sr_no: int, test_keys: list[str]) -> bool:
+    """Open when this sample already has a remark on a selected test."""
+    seen: set[str] = set()
+    for raw in test_keys:
+        test_key = (raw or "").strip()
+        if not test_key or test_key in seen:
+            continue
+        seen.add(test_key)
+        if str(st.session_state.get(remark_state_key(sr_no, test_key), "") or "").strip():
+            return True
+    return False
+
+
 def render_test_remark_rows(sr_no: int, test_keys: list[str], *, locked: bool) -> None:
     """One optional remark per selected test. Empty stays empty."""
     keys: list[str] = []
@@ -35,7 +48,6 @@ def render_test_remark_rows(sr_no: int, test_keys: list[str], *, locked: bool) -
     if not keys:
         return
 
-    st.markdown("**Remark for each test**")
     st.caption(
         "Optional, and only for this sample. "
         "Leave it blank when there is nothing specific to say. "
