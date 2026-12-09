@@ -717,6 +717,54 @@ def _is_water_protocol_footer_table(table: Table) -> bool:
         return False
     left = _cell_text(table.rows[1].cells[0]).lower()
     return "reviewed" in left and "approved" in left
+def _contain_water_director_signature(cell) -> None:
+    """Keep the inline director signature inside the lower approval cell.
+
+    The picture is taller than a single text line. Single spacing lets Word
+    draw it upward through the row border. atLeast line spacing (twips) makes
+    the line box at least as tall as the image, and the row grows with it.
+    """
+    extents = cell._tc.findall(".//" + qn("wp:extent"))
+    if not extents:
+        return
+    try:
+        cy = int(extents[0].get("cy") or 0)
+    except (TypeError, ValueError):
+        return
+    if cy <= 0:
+        return
+    # 1 twip = 635 EMU. Extra slack so the JPEG is not flush with the rule.
+    line_twips = (cy + 634) // 635 + 80
+    signature_para = None
+    for para in cell.paragraphs:
+        if para._p.findall(".//" + qn("w:drawing")):
+            signature_para = para
+            break
+    if signature_para is None:
+        return
+    p_pr = signature_para._p.get_or_add_pPr()
+    spacing = p_pr.find(qn("w:spacing"))
+    if spacing is None:
+        spacing = OxmlElement("w:spacing")
+        p_pr.append(spacing)
+    spacing.set(qn("w:before"), "0")
+    spacing.set(qn("w:line"), str(line_twips))
+    spacing.set(qn("w:lineRule"), "atLeast")
+
+    tr = cell._tc.getparent()
+    if tr is None:
+        return
+    tr_pr = tr.find(qn("w:trPr"))
+    if tr_pr is None:
+        tr_pr = OxmlElement("w:trPr")
+        tr.insert(0, tr_pr)
+    for old in list(tr_pr.findall(qn("w:trHeight"))):
+        tr_pr.remove(old)
+    # Director title stays on the single-spaced line under the signature.
+    tr_height = OxmlElement("w:trHeight")
+    tr_height.set(qn("w:val"), str(line_twips + 240))
+    tr_height.set(qn("w:hRule"), "atLeast")
+    tr_pr.append(tr_height)
 def _restore_water_footer_director_approval(doc: Document) -> None:
     """Restore Reviewed & Approved director name, title, and signature from water template."""
     footer_ref = _water_template_footer_table()
@@ -735,10 +783,7 @@ def _restore_water_footer_director_approval(doc: Document) -> None:
             target_cell = table.rows[1].cells[1]
             _replace_table_cell_body_from_reference(target_cell, ref_cell)
             _remap_embedded_images(ref_footer_part, footer_part, target_cell._tc)
-            tr_pr = table.rows[1]._tr.find(qn("w:trPr"))
-            if tr_pr is not None:
-                for tr_height in list(tr_pr.findall(qn("w:trHeight"))):
-                    tr_pr.remove(tr_height)
+            _contain_water_director_signature(target_cell)
 
     for section in doc.sections:
         _apply_to_footer(section.footer)

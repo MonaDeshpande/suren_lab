@@ -932,7 +932,17 @@ class TestWaterProtocolGeneration:
         extent = director_cell._element.findall(".//" + qn("wp:extent"))
         assert extent
         cx = int(extent[0].get("cx"))
+        cy = int(extent[0].get("cy"))
         assert cx == 1_807_846
+        signature_para = next(
+            para
+            for para in director_cell.paragraphs
+            if para._p.findall(".//" + qn("w:drawing"))
+        )
+        spacing = signature_para._p.find(qn("w:pPr")).find(qn("w:spacing"))
+        assert spacing is not None
+        assert spacing.get(qn("w:lineRule")) == "atLeast"
+        assert int(spacing.get(qn("w:line"))) * 635 >= cy
 
     def test_water_tables_match_header_width(self):
         sample = _sample(
