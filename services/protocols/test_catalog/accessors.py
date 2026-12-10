@@ -96,13 +96,21 @@ def list_tests_for_select(category: Optional[str] = None) -> list[tuple[str, str
         tests = list(TEST_CATALOG.values())
     else:
         tests = tests_for_category(category)
-    return [(t.key, test_select_label(t)) for t in _ordered_tests(tests, category)]
+    ordered = _ordered_tests(tests, category)
+    return _labels_for_named_keys([(t.key, test_select_label(t)) for t in ordered])
 def test_select_label(test: LabTest) -> str:
-    """Multiselect label: test name with optional method reference."""
-    method = (test.method or "").strip()
-    if method:
-        return f"{test.name}  [{method}]"
-    return test.name
+    """Multiselect label: the test name. The method is chosen separately."""
+    return (test.name or "").strip() or test.key
+def _labels_for_named_keys(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Keep the name. A repeated name keeps the key so each label maps to one test."""
+    counts: dict[str, int] = {}
+    for _key, name in pairs:
+        counts[name] = counts.get(name, 0) + 1
+    labeled: list[tuple[str, str]] = []
+    for key, name in pairs:
+        label = name if counts[name] == 1 else f"{name} ({key})"
+        labeled.append((key, label))
+    return labeled
 def _ordered_tests(tests: list[LabTest], category: Optional[str]) -> list[LabTest]:
     """Preserve catalog order when filtering by category; append custom tests."""
     cat = normalize_category(category)
@@ -129,14 +137,19 @@ def _ordered_tests(tests: list[LabTest], category: Optional[str]) -> list[LabTes
         return ordered
     return tests
 def test_unsaved_display_name(test_key: str) -> str:
-    """Distinct label for generate-time warnings (same name across package groups)."""
+    """Test name for generate-time warnings. The catalog method stays off the name."""
     test = TEST_CATALOG.get(test_key)
     if not test:
         return test_key
-    method = (test.method or "").strip()
-    if method:
-        return f"{test.name} [{method}]"
-    return test.name
+    name = (test.name or "").strip() or test_key
+    shared = sum(
+        1
+        for other in TEST_CATALOG.values()
+        if ((other.name or "").strip() or other.key) == name
+    )
+    if shared > 1:
+        return f"{name} ({test_key})"
+    return name
 def filter_keys_for_category(keys: list[str], category: Optional[str]) -> list[str]:
     """Keep only catalog keys that belong to the sample category."""
     allowed = {t.key for t in tests_for_category(category)}

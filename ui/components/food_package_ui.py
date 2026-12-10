@@ -512,6 +512,15 @@ def _apply_queued_sample_test_edits(
         nwl = _labels_to_test_keys(st.session_state.get(nwl_label_key, []), nwl_map)
     removed = list(st.session_state.get(f"intake_removed_tests_{sr_no}") or [])
     changed = False
+    if pending_remove and not pending_clear and not _intake_logo_explicit(sr_no):
+        # An empty dropdown means the package list. Removing one test starts
+        # from that list so the other side is not dropped when the row is marked edited.
+        saved_wl, saved_nwl = (
+            _saved_keys_from_resolved(resolved) if resolved is not None else ([], [])
+        )
+        wl, nwl = selection_or_package_lists(
+            wl, nwl, saved_wl, saved_nwl, explicit=False
+        )
     if pending_remove or pending_restore:
         wl, nwl, removed, changed = apply_pending_sample_test_change(
             wl,
@@ -731,6 +740,116 @@ def _render_sample_test_remove_controls(
                 st.rerun()
 
 
+def _unique_test_keys(keys: list[str] | None) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for key in keys or []:
+        if key and key not in seen:
+            seen.add(key)
+            out.append(key)
+    return out
+
+
+def effective_logo_test_keys(
+    selected: list[str],
+    package_keys: list[str],
+    *,
+    explicit: bool,
+) -> list[str]:
+    """Dropdown selection, or the package list when Reception did not pick.
+
+    A non-empty selection replaces the package list for that side. An empty
+    selection uses the package list unless this sample was explicitly edited
+    (a test was removed, or the package was cleared).
+    """
+    chosen = _unique_test_keys(selected)
+    if chosen or explicit:
+        return chosen
+    return _unique_test_keys(package_keys)
+
+
+def selection_or_package_lists(
+    selected_wl: list[str],
+    selected_nwl: list[str],
+    package_wl: list[str],
+    package_nwl: list[str],
+    *,
+    explicit: bool,
+) -> tuple[list[str], list[str]]:
+    """Lists a per-sample edit starts from. Empty sides use the package list."""
+    if explicit:
+        return _unique_test_keys(selected_wl), _unique_test_keys(selected_nwl)
+    wl = _unique_test_keys(selected_wl) or _unique_test_keys(package_wl)
+    nwl = _unique_test_keys(selected_nwl) or _unique_test_keys(package_nwl)
+    return wl, nwl
+
+
+def logo_lists_for_report(
+    selected_wl: list[str],
+    selected_nwl: list[str],
+    package_wl: list[str],
+    package_nwl: list[str],
+    *,
+    explicit: bool,
+    report_format: str,
+) -> tuple[list[str], list[str]]:
+    """With-logo and without-logo keys to store for this report format."""
+    from services.samples import (
+        REPORT_FORMAT_BOTH,
+        REPORT_FORMAT_WITHOUT_LOGO,
+        REPORT_FORMAT_WITH_LOGO,
+        normalize_report_format,
+    )
+
+    fmt = normalize_report_format(report_format)
+    use_wl = fmt in (REPORT_FORMAT_WITH_LOGO, REPORT_FORMAT_BOTH)
+    use_nwl = fmt in (REPORT_FORMAT_WITHOUT_LOGO, REPORT_FORMAT_BOTH)
+    return (
+        effective_logo_test_keys(
+            selected_wl,
+            package_wl if use_wl else [],
+            explicit=explicit,
+        ),
+        effective_logo_test_keys(
+            selected_nwl,
+            package_nwl if use_nwl else [],
+            explicit=explicit,
+        ),
+    )
+
+
+def _intake_logo_explicit(sr_no: int) -> bool:
+    """True when Reception edited this sample's tests or cleared its package."""
+    return bool(st.session_state.get(f"intake_tests_customized_{sr_no}")) or bool(
+        st.session_state.get(f"intake_package_cleared_{sr_no}")
+    )
+
+
+def intake_effective_logo_lists(
+    sr_no: int,
+    resolved,
+    *,
+    report_format: str,
+) -> tuple[list[str], list[str]]:
+    """Saved sample lists: dropdown picks, otherwise the package lists above."""
+    explicit = _intake_logo_explicit(sr_no)
+    selected_wl = list(st.session_state.get(f"intake_wl_keys_{sr_no}") or [])
+    selected_nwl = list(st.session_state.get(f"intake_nwl_keys_{sr_no}") or [])
+    if resolved is None or st.session_state.get(f"intake_package_cleared_{sr_no}"):
+        package_wl: list[str] = []
+        package_nwl: list[str] = []
+    else:
+        package_wl, package_nwl = _saved_keys_from_resolved(resolved)
+    return logo_lists_for_report(
+        selected_wl,
+        selected_nwl,
+        package_wl,
+        package_nwl,
+        explicit=explicit,
+        report_format=report_format,
+    )
+
+
 def _labels_to_test_keys(labels: list[str], label_to_key: dict[str, str]) -> list[str]:
     return [label_to_key[label] for label in labels if label in label_to_key]
 
@@ -825,10 +944,21 @@ def _render_food_intake_test_selection(
 
     _replace_stale_chip_labels(wl_key, selected_wl, wl_map)
     _replace_stale_chip_labels(nwl_key, selected_nwl, nwl_map)
+    explicit = _intake_logo_explicit(sr_no)
+    if resolved is None or st.session_state.get(f"intake_package_cleared_{sr_no}"):
+        package_wl, package_nwl = [], []
+    else:
+        package_wl, package_nwl = _saved_keys_from_resolved(resolved)
+    shown_wl = effective_logo_test_keys(
+        selected_wl, package_wl, explicit=explicit
+    )
+    shown_nwl = effective_logo_test_keys(
+        selected_nwl, package_nwl, explicit=explicit
+    )
     _render_sample_test_remove_controls(
         sr_no=sr_no,
-        wl_keys=selected_wl,
-        nwl_keys=selected_nwl,
+        wl_keys=shown_wl,
+        nwl_keys=shown_nwl,
         fmt_key=fmt_key,
         locked=locked,
         report_both=REPORT_FORMAT_BOTH,
@@ -836,21 +966,25 @@ def _render_food_intake_test_selection(
         report_without_logo=REPORT_FORMAT_WITHOUT_LOGO,
     )
 
+    logo_help = (
+        "Leave this empty to use the package list above. "
+        "Choose tests here only when this sample should differ from that list."
+    )
     if fmt_key in (REPORT_FORMAT_WITH_LOGO, REPORT_FORMAT_BOTH):
         st.multiselect(
-            "Tests with logo *",
+            "Tests with logo",
             options=wl_labels,
             key=wl_key,
             disabled=locked,
-            help="Full food catalog — tests for reports with lab letterhead.",
+            help=logo_help,
         )
     if fmt_key in (REPORT_FORMAT_WITHOUT_LOGO, REPORT_FORMAT_BOTH):
         st.multiselect(
-            "Tests without logo *",
+            "Tests without logo",
             options=nwl_labels,
             key=nwl_key,
             disabled=locked,
-            help="Full food catalog — tests for reports without letterhead.",
+            help=logo_help,
         )
 
     wl_keys = merge_unlisted_selection(
@@ -865,6 +999,18 @@ def _render_food_intake_test_selection(
     )
     st.session_state[f"intake_wl_keys_{sr_no}"] = wl_keys
     st.session_state[f"intake_nwl_keys_{sr_no}"] = nwl_keys
+    effective_wl = effective_logo_test_keys(wl_keys, package_wl, explicit=explicit)
+    effective_nwl = effective_logo_test_keys(nwl_keys, package_nwl, explicit=explicit)
+
+    def _using_package_list(side: str, selected: list[str], effective: list[str]) -> None:
+        if selected or not effective:
+            return
+        st.caption(f"{side}: using the package list above.")
+
+    if fmt_key in (REPORT_FORMAT_WITH_LOGO, REPORT_FORMAT_BOTH):
+        _using_package_list("Tests with logo", wl_keys, effective_wl)
+    if fmt_key in (REPORT_FORMAT_WITHOUT_LOGO, REPORT_FORMAT_BOTH):
+        _using_package_list("Tests without logo", nwl_keys, effective_nwl)
 
     if not locked and package_keys and st.session_state.get(f"intake_row_package_id_{sr_no}"):
         if st.button(
@@ -894,14 +1040,14 @@ def _render_food_intake_test_selection(
             _render_intake_formula_preview(
                 [preview_pick], caption="Selected test definition"
             )
-        selected_for_preview = sorted(set(wl_keys) | set(nwl_keys))
+        selected_for_preview = sorted(set(effective_wl) | set(effective_nwl))
         if selected_for_preview:
             _render_intake_formula_preview(
                 selected_for_preview,
                 caption="Formulas for tests currently selected above",
             )
 
-    overlap = set(wl_keys) & set(nwl_keys)
+    overlap = set(effective_wl) & set(effective_nwl)
     if overlap:
         from services.protocols.test_catalog import get_test
 

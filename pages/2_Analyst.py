@@ -577,10 +577,20 @@ def main() -> None:
         )
         choice = None
     else:
+        name_counts: dict[str, int] = {}
+        for name in labels.values():
+            name_counts[name] = name_counts.get(name, 0) + 1
+
+        def _analyst_test_label(test_key: str) -> str:
+            name = labels.get(test_key) or test_key
+            if name_counts.get(name, 0) > 1:
+                return f"{name} ({test_key})"
+            return name
+
         choice = st.selectbox(
             "Select test",
             options=performable,
-            format_func=lambda k: f"{labels[k]}  —  {get_test(k).method or 'Observation Table'}",
+            format_func=_analyst_test_label,
             key="analyst_test_choice",
         )
 

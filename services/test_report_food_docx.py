@@ -21,7 +21,7 @@ from typing import Optional
 from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Inches
+from docx.shared import Inches, Pt
 
 from services.document_templates import (
     FOOD_FINAL_REPORT_TEMPLATE_PATH,
@@ -483,6 +483,9 @@ _META_FIELDS = {
     "sampling method": "sampling_method",
 }
 _JAGGERY_RESULT_HEADER_ROWS = 2
+_METHOD_VALUE_COLUMN = 4
+# Font size in points for method values when a page spills. Line spacing stays single.
+_METHOD_FONT_SIZE_STEPS = (9, 8, 7)
 
 
 def _norm_label(text: str) -> str:
@@ -680,6 +683,92 @@ def _fill_jaggery_results(table, data: TestReportData) -> None:
             set_cell_text(cell, remark)
 
 
+def _set_single_line_spacing(paragraph) -> None:
+    p_pr = paragraph._element.get_or_add_pPr()
+    spacing = p_pr.find(qn("w:spacing"))
+    if spacing is None:
+        spacing = OxmlElement("w:spacing")
+        p_pr.append(spacing)
+    spacing.set(qn("w:line"), "240")
+    spacing.set(qn("w:lineRule"), "auto")
+
+
+def _method_value_cells(table) -> list:
+    """Value cells under Method of Analysis. The heading and remark row are skipped."""
+    if len(table.rows) <= _JAGGERY_RESULT_HEADER_ROWS + 1:
+        return []
+    cells = []
+    seen: set[int] = set()
+    last = len(table.rows) - 1
+    for row in table.rows[_JAGGERY_RESULT_HEADER_ROWS:last]:
+        if len(row.cells) <= _METHOD_VALUE_COLUMN:
+            continue
+        cell = row.cells[_METHOD_VALUE_COLUMN]
+        if id(cell._tc) in seen:
+            continue
+        seen.add(id(cell._tc))
+        text = (cell.text or "").strip().lower()
+        if text.startswith("method of analysis") or text.startswith("remark"):
+            continue
+        cells.append(cell)
+    return cells
+
+
+def _set_method_value_font_size(table, size_pt: float) -> None:
+    """Smaller type in method values, with single spacing so lines do not overlap."""
+    for cell in _method_value_cells(table):
+        for paragraph in cell.paragraphs:
+            _set_single_line_spacing(paragraph)
+            for run in paragraph.runs:
+                run.font.size = Pt(size_pt)
+
+
+def _docx_pdf_page_count(doc: Document) -> int | None:
+    """Page count after Word/LibreOffice conversion. None when conversion is unavailable."""
+    out = io.BytesIO()
+    doc.save(out)
+    pdf_bytes = try_convert_docx_to_pdf(out.getvalue())
+    if not pdf_bytes:
+        return None
+    from pypdf import PdfReader
+
+    return len(PdfReader(io.BytesIO(pdf_bytes)).pages)
+
+
+def _fit_jaggery_method_column(doc: Document) -> None:
+    """Shrink method-column values until the page fits, or the 7 pt floor is reached."""
+    if len(doc.tables) < 2:
+        return
+    pages = _docx_pdf_page_count(doc)
+    if pages is None or pages <= 1:
+        return
+    table = doc.tables[1]
+    for size_pt in _METHOD_FONT_SIZE_STEPS:
+        _set_method_value_font_size(table, size_pt)
+        pages = _docx_pdf_page_count(doc)
+        if pages is None or pages <= 1:
+            return
+
+
+def _method_value_font_pt(doc: Document) -> float:
+    """Font size of the first method value, or 10 pt when the column was not shrunk."""
+    if len(doc.tables) < 2:
+        return 10
+    for cell in _method_value_cells(doc.tables[1]):
+        for paragraph in cell.paragraphs:
+            for run in paragraph.runs:
+                if (run.text or "").strip() and run.font.size is not None:
+                    return run.font.size.pt
+    return 10
+
+
+def _match_method_column(source: Document, dest: Document) -> None:
+    """Give *dest* the same method-value size and single spacing as *source*."""
+    if len(dest.tables) < 2:
+        return
+    _set_method_value_font_size(dest.tables[1], _method_value_font_pt(source))
+
+
 def _fill_jaggery_signatures(doc: Document, data: TestReportData) -> None:
     for paragraph in doc.paragraphs:
         if "checked by:" not in (paragraph.text or "").lower():
@@ -745,7 +834,7 @@ def _fill_jaggery_food_report(
     include_no = bool(no_logo_keys)
     build_kw = _common_build_kwargs(sample, header, results, **kwargs)
 
-    def _page(*, with_logo: bool, row_filter: set[str]) -> Document:
+    def _page(*, with_logo: bool, row_filter: set[str], fit: bool) -> Document:
         page = load_template(template_path)
         data = build_test_report_data(
             **build_kw,
@@ -753,14 +842,17 @@ def _fill_jaggery_food_report(
             with_logo=with_logo,
         )
         _fill_jaggery_page(page, data, with_logo=with_logo)
+        if fit:
+            _fit_jaggery_method_column(page)
         return page
 
     if include_no and not include_with:
-        doc = _page(with_logo=False, row_filter=set(no_logo_keys))
+        doc = _page(with_logo=False, row_filter=set(no_logo_keys), fit=True)
     else:
-        doc = _page(with_logo=True, row_filter=set(logo_keys))
+        doc = _page(with_logo=True, row_filter=set(logo_keys), fit=True)
         if include_with and include_no:
-            other = _page(with_logo=False, row_filter=set(no_logo_keys))
+            other = _page(with_logo=False, row_filter=set(no_logo_keys), fit=False)
+            _match_method_column(doc, other)
             _append_report_page(doc, other)
 
     finalize_docx_document(doc, set_qsf=True)

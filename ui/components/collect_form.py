@@ -91,7 +91,7 @@ def collect_form(
         REPORT_FORMAT_WITHOUT_LOGO,
         REPORT_FORMAT_WITH_LOGO,
     )
-    from services.custom_formulas import custom_formula_select_label
+    from services.custom_formulas import custom_formula_select_map
     from services.protocols.test_catalog import (
         CATEGORY_FOOD,
         CATEGORY_MICRO,
@@ -130,21 +130,9 @@ def collect_form(
             except (TypeError, ValueError):
                 sr_no = 0
             resolved = _food_resolved_for_row(row, row_category)
-            if resolved is None:
-                return []
-            wl = list(st.session_state.get(f"intake_wl_keys_{sr_no}", []))
-            nwl = list(st.session_state.get(f"intake_nwl_keys_{sr_no}", []))
-            customized = bool(st.session_state.get(f"intake_tests_customized_{sr_no}"))
-            cleared = bool(st.session_state.get(f"intake_package_cleared_{sr_no}"))
-            if not wl and not nwl and not customized and not cleared:
-                from ui.components.food_package_ui import _saved_keys_from_resolved
-
-                saved_wl, saved_nwl = _saved_keys_from_resolved(resolved)
-                wl = list(saved_wl)
-                nwl = list(saved_nwl)
-                if wl or nwl:
-                    st.session_state[f"intake_wl_keys_{sr_no}"] = wl
-                    st.session_state[f"intake_nwl_keys_{sr_no}"] = nwl
+            wl, nwl = intake_effective_logo_lists(
+                sr_no, resolved, report_format=report_format
+            )
             fmt = report_format
             if fmt == REPORT_FORMAT_WITH_LOGO:
                 return wl
@@ -158,7 +146,7 @@ def collect_form(
             _category_key_from_row(row, cat_key_by_label)
         )
         formulas = _cached_custom_formulas_for_scope(row_category)
-        return {custom_formula_select_label(f): f.test_key for f in formulas}
+        return custom_formula_select_map(formulas)
 
     def _merge_test_keys(base: list[str], custom: list[str]) -> list[str]:
         seen: set[str] = set()
@@ -561,8 +549,9 @@ def collect_form(
                         fmt_key = LABEL_TO_REPORT_FORMAT.get(
                             fmt_label, REPORT_FORMAT_WITH_LOGO
                         )
-                        wl_keys = list(st.session_state.get(f"intake_wl_keys_{sr_no}", []))
-                        nwl_keys = list(st.session_state.get(f"intake_nwl_keys_{sr_no}", []))
+                        wl_keys, nwl_keys = intake_effective_logo_lists(
+                            sr_no, resolved, report_format=fmt_key
+                        )
                         if fmt_key == REPORT_FORMAT_WITH_LOGO:
                             names = ", ".join(get_test(k).name for k in wl_keys)
                             st.caption(f"Tests selected (with logo): {names or '—'}")
@@ -1123,11 +1112,8 @@ def collect_form(
         tests_with_logo: list[str] = []
         tests_without_logo: list[str] = []
         if row_category == CATEGORY_FOOD:
-            tests_with_logo = list(
-                st.session_state.get(f"intake_wl_keys_{sr_no}", [])
-            )
-            tests_without_logo = list(
-                st.session_state.get(f"intake_nwl_keys_{sr_no}", [])
+            tests_with_logo, tests_without_logo = intake_effective_logo_lists(
+                sr_no, resolved, report_format=report_format
             )
         elif row_category == CATEGORY_WATER:
             display_names = ", ".join(get_test(k).name for k in row_keys)

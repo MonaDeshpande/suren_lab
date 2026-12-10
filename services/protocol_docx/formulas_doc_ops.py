@@ -102,11 +102,11 @@ def worked_formula_lines(
                 f"= {_fmt_num(wet, 2)}"
             )
             if moisture is None:
-                return [wet_line] if not ans else [wet_line, f"= {ans} % Dwt.b."]
+                return [wet_line] if not ans else [wet_line, f"= {ans} %"]
             dry = wet * 100.0 / (100.0 - moisture) if (100.0 - moisture) != 0 else None
             dry_line = (
                 f"{_fmt_num(wet, 2)} × 100 / (100 - {_fmt_num(moisture, 2)}) "
-                f"= {ans or _fmt_num(dry, 2)} % Dwt.b."
+                f"= {ans or _fmt_num(dry, 2)} %"
             )
             return [wet_line, dry_line]
 
@@ -123,11 +123,11 @@ def worked_formula_lines(
                 f"= {_fmt_num(wet, 2)}"
             )
             if moisture is None:
-                return [wet_line] if not ans else [wet_line, f"= {ans} % Dwt.b."]
+                return [wet_line] if not ans else [wet_line, f"= {ans} %"]
             dry = wet * 100.0 / (100.0 - moisture) if (100.0 - moisture) != 0 else None
             dry_line = (
                 f"{_fmt_num(wet, 2)} × 100 / (100 - {_fmt_num(moisture, 2)}) "
-                f"= {ans or _fmt_num(dry, 2)} % Dwt.b."
+                f"= {ans or _fmt_num(dry, 2)} %"
             )
             return [wet_line, dry_line]
 
@@ -1027,6 +1027,17 @@ def _ensure_water_protocol_footers(doc: Document) -> None:
         section.footer.is_linked_to_previous = True
         if not _section_water_footers_complete(section):
             _clone_water_footer_into_section(section)
+def _header_identity_table(section_header):
+    """Protocol No row. Prefer the labeled table; else the last six-column table."""
+    fallback = None
+    for table in section_header.tables:
+        if not table.rows or len(table.columns) < 6:
+            continue
+        fallback = table
+        label = (table.rows[0].cells[0].text or "").strip().lower()
+        if label.startswith("protocol"):
+            return table
+    return fallback
 def _fill_water_header_identity_row(
     section_header,
     header: ProtocolHeader,
@@ -1035,8 +1046,8 @@ def _fill_water_header_identity_row(
 ) -> None:
     if not section_header.tables:
         return
-    table = section_header.tables[-1]
-    if not table.rows or len(table.columns) < 6:
+    table = _header_identity_table(section_header)
+    if table is None:
         return
     cells = table.rows[0].cells
     _set_cell(cells[1], header.protocol_no or "")

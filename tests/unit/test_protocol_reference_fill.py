@@ -280,6 +280,65 @@ def test_final_report_reference_fills_yellow_result_and_report_number():
     assert filled.filled == 2
 
 
+def test_blank_chart_cell_receives_sugar_concentration():
+    from services.protocol_reference_fill import fill_known_test_yellow
+
+    doc = Document()
+    table = doc.add_table(rows=1, cols=4)
+    header = table.rows[0].cells
+    header[0].text = "Sr. No."
+    header[1].text = "Parameter"
+    header[2].text = "Reading"
+    header[3].text = "Unit"
+    row = table.add_row().cells
+    row[0].text = "4"
+    row[1].text = "Concentration of Sugar in mg (From Chart)"
+    row[2].text = ""
+    row[3].text = "ml"
+    saved = _result(
+        "invert_sugar",
+        "Total sugar expressed as Invert sugar on dry weight basis",
+        "84.41",
+        {"sugar_conc": "0.075", "sample_wt": "1.0201", "br_invert": "22.5"},
+        "%",
+    )
+    fill_known_test_yellow(doc, saved)
+    written = table.rows[1]
+    assert written.cells[2].text.strip() == "0.075"
+    assert written.cells[3].text.strip() == "ml"
+    assert "Concentration of Sugar" in written.cells[1].text
+
+
+def test_sugar_dry_basis_lines_omit_dwt():
+    from services.protocol_docx import worked_formula_lines
+
+    invert = worked_formula_lines(
+        "invert_sugar",
+        {
+            "sugar_conc": "0.075",
+            "sample_wt": "1.0201",
+            "br_invert": "22.5",
+            "moisture_pct": "3.22",
+        },
+        {},
+        "84.41",
+    )
+    reducing = worked_formula_lines(
+        "reducing_sugar",
+        {
+            "sugar_conc": "0.5",
+            "sample_wt": "1.0201",
+            "br_reducing": "23.5",
+            "moisture_pct": "3.22",
+        },
+        {},
+        "53.88",
+    )
+    assert any("100 - 3.22" in line and line.endswith("%") for line in invert)
+    assert any("100 - 3.22" in line and line.endswith("%") for line in reducing)
+    assert all("Dwt" not in line for line in invert + reducing)
+
+
 def test_reference_source_rejects_a_missing_path():
     try:
         load_reference_docx(path=r"E:\missing-reference.docx")

@@ -195,6 +195,24 @@ def test_test_table_row_count_matches_tests():
     assert all(row.cells[3].text.strip() == "" for row in _test_data_rows(doc))
 
 
+def test_review_includes_with_logo_tests_only():
+    doc = _open(
+        _request(
+            [
+                _sample(
+                    test_keys=["moisture", "protein"],
+                    tests_with_logo=["moisture"],
+                    tests_without_logo=["protein"],
+                    chosen_parameters={},
+                    chosen_methods={},
+                )
+            ]
+        )
+    )
+    rows = _test_data_rows(doc)
+    assert [row.cells[1].text for row in rows] == ["Moisture"]
+
+
 def test_remark_prints_only_when_reception_entered_one():
     doc = _open(
         _request(
@@ -251,7 +269,18 @@ def test_water_form_keeps_thirteen_tests_without_a_trailing_blank_page():
                 hard_breaks += 1
     assert hard_breaks == 0
     height = rows[0]._tr.find(qn("w:trPr")).find(qn("w:trHeight"))
+    assert height.get(qn("w:val")) == "240"
     assert height.get(qn("w:hRule")) == "exact"
+    signature = _table_containing(doc, "Prepared by")
+    approved = signature.rows[-1]._tr.find(qn("w:trPr")).find(qn("w:trHeight"))
+    assert approved.get(qn("w:val")) == "240"
+    assert approved.get(qn("w:hRule")) == "exact"
+    assert "Reviewed & Issued by:" in signature.rows[1].cells[0].text
+    assert "Approved by:" in signature.rows[2].cells[0].text
+
+    short = _open(_request([_sample()]))
+    short_height = _test_data_rows(short)[0]._tr.find(qn("w:trPr")).find(qn("w:trHeight"))
+    assert short_height.get(qn("w:val")) == "320"
 
 
 def test_one_form_per_sample():

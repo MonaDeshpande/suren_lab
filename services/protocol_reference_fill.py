@@ -270,6 +270,39 @@ def _cells_in_row(table: Table, row) -> list:
     return cells
 
 
+def _fill_blank_reading_cell(cells: list, label: str, state: _FillState) -> None:
+    """Write a saved input into a blank Reading cell.
+
+    Uploaded sugar layouts leave "Concentration of Sugar in mg (From Chart)"
+    empty, with no yellow example for the usual replacement to edit.
+    """
+    if not label or _looks_like_formula(label):
+        return
+    blanks = [cell for cell in cells if not (cell.text or "").strip()]
+    if len(blanks) != 1:
+        return
+    value = ""
+    if state.current is not None:
+        field_item = _match_input(state.current, label)
+        if field_item is not None:
+            value = _input_text(state.current, field_item)
+    if not value:
+        hit = _match_input_global(state.bounds, label)
+        if hit is not None:
+            bound, field_item = hit
+            value = _input_text(bound, field_item)
+    if not value:
+        return
+    paragraph = blanks[0].paragraphs[0] if blanks[0].paragraphs else blanks[0].add_paragraph()
+    if paragraph.runs:
+        paragraph.runs[0].text = value
+        for run in paragraph.runs[1:]:
+            run.text = ""
+    else:
+        paragraph.add_run(value)
+    state.filled += 1
+
+
 def _fill_table(table: Table, state: _FillState) -> None:
     for row in table.rows:
         cells = _cells_in_row(table, row)
@@ -298,6 +331,7 @@ def _fill_table(table: Table, state: _FillState) -> None:
             found = _find_test(label, state.bounds)
             if found is not None:
                 state.current = found
+        _fill_blank_reading_cell(cells, label, state)
         for child in nested:
             _fill_table(child, state)
 

@@ -120,11 +120,26 @@ def _catalog_method(test_key: str) -> str:
         return ""
 
 
+def _review_catalog_keys(sample: SampleRow) -> list[str]:
+    """With-logo tests only. Without-logo tests stay off the Review of Request.
+
+    Samples that have no logo split keep the selected test list.
+    """
+    with_logo = [k for k in (getattr(sample, "tests_with_logo", None) or []) if k]
+    without_logo = [k for k in (getattr(sample, "tests_without_logo", None) or []) if k]
+    if with_logo or without_logo:
+        excluded = set(without_logo) - set(with_logo)
+        return [k for k in with_logo if k not in excluded]
+    return [k for k in (sample.test_keys or []) if k]
+
+
 def review_test_rows(sample: SampleRow) -> list[tuple[str, str, str]]:
     """Test name, method, and optional remark for each test, in CTR order."""
     cat = normalize_category(sample.category)
-    keys = [k for k in (sample.test_keys or []) if k]
-    if not keys and cat == CATEGORY_FOOD:
+    keys = _review_catalog_keys(sample)
+    if not keys and cat == CATEGORY_FOOD and not (
+        getattr(sample, "tests_with_logo", None) or getattr(sample, "tests_without_logo", None)
+    ):
         keys = _logo_list_keys_for_sample(sample)
     if not keys and cat in (CATEGORY_WATER, CATEGORY_MICRO):
         keys = default_test_keys_for_category(cat)
@@ -238,8 +253,18 @@ def _fill_test_table(table: Table, rows: list[tuple[str, str, str]]) -> None:
             _set_cell_text(cells[2], method)
         if len(cells) > 3:
             _set_cell_text(cells[3], remark)
+    compact = needed > _COMPACT_FROM_ROW_COUNT
     for offset in range(needed):
-        _set_single_line_test_row(table.rows[first + offset])
+        if compact:
+            _set_single_line_test_row(
+                table.rows[first + offset],
+                height=_COMPACT_TEST_ROW_HEIGHT_TWIPS,
+                margin="20",
+                line="200",
+                line_rule="exact",
+            )
+        else:
+            _set_single_line_test_row(table.rows[first + offset])
 
 
 def _fill_checkboxes(table: Table, sample: SampleRow) -> None:
@@ -294,28 +319,43 @@ def _fill_one(data: TestRequestData, sample: SampleRow) -> Document:
     _set_review_title(doc, sample.sample_name or "")
     _clear_red_header_placeholders(_find_table(doc, "Document No"))
     _fill_labelled_pairs(_find_table(doc, "Sample Name"), _sample_field_map(data, sample))
-    _fill_test_table(_find_table(doc, "Department Name"), review_test_rows(sample))
+    test_rows = review_test_rows(sample)
+    _fill_test_table(_find_table(doc, "Department Name"), test_rows)
     _fill_checkboxes(_find_table(doc, "Checked for the sample quantity"), sample)
+    if len(test_rows) > _COMPACT_FROM_ROW_COUNT:
+        _compact_long_form(doc)
     return doc
 
 
 # One line of the test name and method, with a little room for the cell border.
 _TEST_ROW_HEIGHT_TWIPS = "320"
+# Template rows are 260 twips at 9 pt. A water list is 13 rows, so the long
+# form uses a shorter exact row and still fits one line of that type.
+_COMPACT_TEST_ROW_HEIGHT_TWIPS = "240"
+_COMPACT_FROM_ROW_COUNT = 10
+_SIGNATURE_ROW_HEIGHT_TWIPS = "240"
 
 
-def _set_single_line_test_row(row) -> None:
-    """Keep a test row to one line so 13 water tests stay on the first page."""
+def _set_single_line_test_row(
+    row,
+    *,
+    height: str = _TEST_ROW_HEIGHT_TWIPS,
+    margin: str = "40",
+    line: str = "240",
+    line_rule: str = "auto",
+) -> None:
+    """Keep a test row to one line. A long list uses a shorter exact height."""
     tr = row._tr
     tr_pr = tr.find(qn("w:trPr"))
     if tr_pr is None:
         tr_pr = OxmlElement("w:trPr")
         tr.insert(0, tr_pr)
-    height = tr_pr.find(qn("w:trHeight"))
-    if height is None:
-        height = OxmlElement("w:trHeight")
-        tr_pr.append(height)
-    height.set(qn("w:val"), _TEST_ROW_HEIGHT_TWIPS)
-    height.set(qn("w:hRule"), "exact")
+    row_height = tr_pr.find(qn("w:trHeight"))
+    if row_height is None:
+        row_height = OxmlElement("w:trHeight")
+        tr_pr.append(row_height)
+    row_height.set(qn("w:val"), height)
+    row_height.set(qn("w:hRule"), "exact")
     for cell in _unique_row_cells(row):
         tc_pr = cell._tc.get_or_add_tcPr()
         margins = tc_pr.find(qn("w:tcMar"))
@@ -327,18 +367,94 @@ def _set_single_line_test_row(row) -> None:
             if side is None:
                 side = OxmlElement(f"w:{edge}")
                 margins.append(side)
-            side.set(qn("w:w"), "40")
+            side.set(qn("w:w"), margin)
             side.set(qn("w:type"), "dxa")
         for paragraph in cell.paragraphs:
-            properties = paragraph._element.get_or_add_pPr()
-            spacing = properties.find(qn("w:spacing"))
-            if spacing is None:
-                spacing = OxmlElement("w:spacing")
-                properties.append(spacing)
-            spacing.set(qn("w:before"), "0")
-            spacing.set(qn("w:after"), "0")
-            spacing.set(qn("w:line"), "240")
-            spacing.set(qn("w:lineRule"), "auto")
+            _set_paragraph_spacing(
+                paragraph._element,
+                before="0",
+                after="0",
+                line=line,
+                line_rule=line_rule,
+            )
+
+
+def _set_paragraph_spacing(
+    paragraph,
+    *,
+    before: str = "0",
+    after: str = "0",
+    line: str = "240",
+    line_rule: str = "auto",
+) -> None:
+    properties = paragraph.find(qn("w:pPr"))
+    if properties is None:
+        properties = OxmlElement("w:pPr")
+        paragraph.insert(0, properties)
+    spacing = properties.find(qn("w:spacing"))
+    if spacing is None:
+        spacing = OxmlElement("w:spacing")
+        properties.append(spacing)
+    spacing.set(qn("w:before"), before)
+    spacing.set(qn("w:after"), after)
+    spacing.set(qn("w:line"), line)
+    spacing.set(qn("w:lineRule"), line_rule)
+
+
+def _set_row_height(row, twips: str) -> None:
+    tr = row._tr
+    tr_pr = tr.find(qn("w:trPr"))
+    if tr_pr is None:
+        tr_pr = OxmlElement("w:trPr")
+        tr.insert(0, tr_pr)
+    height = tr_pr.find(qn("w:trHeight"))
+    if height is None:
+        height = OxmlElement("w:trHeight")
+        tr_pr.append(height)
+    height.set(qn("w:val"), twips)
+    height.set(qn("w:hRule"), "exact")
+
+
+def _is_signature_line(text: str) -> bool:
+    label = _norm_label(text)
+    return (
+        label.startswith("remark")
+        or label.startswith("reviewed by")
+        or label.startswith("signature")
+        or label.startswith("technical manager")
+    )
+
+
+def _compact_long_form(doc: Document) -> None:
+    """Pull a 13-test water form, including the signature, back onto page 1.
+
+    Blank lines between the tables collapse to a hair of space. The written
+    signature lines stay, with the gap above and below them removed. The
+    Approved-by row drops from its 700-twip template height to one line.
+    """
+    for paragraph in doc.paragraphs:
+        text = paragraph.text.strip()
+        if text.upper().startswith("REVIEW FOR"):
+            continue
+        if not text:
+            _set_paragraph_spacing(
+                paragraph._element,
+                before="0",
+                after="0",
+                line="40",
+                line_rule="exact",
+            )
+            continue
+        if _is_signature_line(text):
+            _set_paragraph_spacing(
+                paragraph._element,
+                before="0",
+                after="0",
+                line="200",
+                line_rule="exact",
+            )
+    for row in _find_table(doc, "Prepared by").rows:
+        _set_row_height(row, _SIGNATURE_ROW_HEIGHT_TWIPS)
 
 
 def _element_text(element) -> str:

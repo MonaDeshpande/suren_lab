@@ -270,10 +270,11 @@ def _fill_date_report_row_value_only(table0, opts: MicroReportFillOptions) -> No
 
 def _result_display(res: Optional[TestResultRow]) -> str:
     from services.number_format import format_report_number
+    from services.protocols.test_catalog import normalize_micro_result_text
 
     if res is None:
         return ""
-    val = (res.result_value or "").strip()
+    val = normalize_micro_result_text((res.result_value or "").strip())
     if not val:
         return ""
     formatted = format_report_number(val)

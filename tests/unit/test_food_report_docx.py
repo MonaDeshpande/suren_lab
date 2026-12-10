@@ -16,6 +16,8 @@ from services.docx_layout import load_template, read_table_grid_column_widths
 from services.test_report_food_docx import (
     FOOD_REPORT_TEMPLATE_PATH,
     HEADER_ROW_COUNT,
+    _fit_jaggery_method_column,
+    _set_method_value_font_size,
     fill_food_test_report_docx_bytes,
     generate_food_test_report_pdf_bytes,
 )
@@ -368,3 +370,146 @@ def test_food_fill_keeps_jaggery_letterhead_and_body_disclaimer():
     assert "For, SLS" in body
     assert "Checked by: Amruta Kulkarni" in body
     assert body.count("Sample submitted by the customer") == 1
+
+
+def _line_spacing(paragraph) -> tuple[str | None, str | None]:
+    p_pr = paragraph._element.find(qn("w:pPr"))
+    if p_pr is None:
+        return None, None
+    spacing = p_pr.find(qn("w:spacing"))
+    if spacing is None:
+        return None, None
+    return spacing.get(qn("w:line")), spacing.get(qn("w:lineRule"))
+
+
+def _text_run_sizes(paragraph) -> list[float]:
+    sizes = []
+    for run in paragraph.runs:
+        if not (run.text or "").strip() or run.font.size is None:
+            continue
+        sizes.append(run.font.size.pt)
+    return sizes
+
+
+def test_method_value_font_size_skips_heading_other_columns_and_remark():
+    doc = load_template(FOOD_REPORT_TEMPLATE_PATH)
+    table = doc.tables[1]
+    before = [row.cells[4].text for row in table.rows]
+    _set_method_value_font_size(table, 9)
+
+    assert [row.cells[4].text for row in table.rows] == before
+    for row in table.rows[:HEADER_ROW_COUNT]:
+        assert _text_run_sizes(row.cells[4].paragraphs[0]) == [10]
+        assert _line_spacing(row.cells[4].paragraphs[0]) == ("240", "auto")
+        assert "Method of Analysis" in row.cells[4].text
+    for row in table.rows[HEADER_ROW_COUNT:-1]:
+        method_sizes = _text_run_sizes(row.cells[4].paragraphs[0])
+        assert method_sizes and set(method_sizes) == {9}
+        assert _line_spacing(row.cells[4].paragraphs[0]) == ("240", "auto")
+        assert set(_text_run_sizes(row.cells[1].paragraphs[0])) == {10}
+        assert set(_text_run_sizes(row.cells[3].paragraphs[0])) == {10}
+    remark = table.rows[-1].cells[0].paragraphs[0]
+    assert 9 not in _text_run_sizes(remark)
+    assert _line_spacing(remark) != ("180", "exact")
+
+
+def test_fitter_shrinks_method_font_once_then_stops(monkeypatch):
+    doc = load_template(FOOD_REPORT_TEMPLATE_PATH)
+    counts = iter([2, 1])
+
+    def _pages(_doc):
+        return next(counts)
+
+    monkeypatch.setattr(
+        "services.test_report_food_docx._docx_pdf_page_count",
+        _pages,
+    )
+    _fit_jaggery_method_column(doc)
+
+    table = doc.tables[1]
+    value = table.rows[HEADER_ROW_COUNT].cells[4].paragraphs[0]
+    assert _text_run_sizes(table.rows[0].cells[4].paragraphs[0]) == [10]
+    assert _line_spacing(table.rows[0].cells[4].paragraphs[0]) == ("240", "auto")
+    assert set(_text_run_sizes(value)) == {9}
+    assert _line_spacing(value) == ("240", "auto")
+    assert _text_run_sizes(table.rows[HEADER_ROW_COUNT].cells[1].paragraphs[0]) == [10]
+    try:
+        next(counts)
+    except StopIteration:
+        pass
+    else:
+        raise AssertionError("fitter counted pages after the report already fit")
+
+
+def _both_logo_sample() -> tuple[SampleRecord, list[TestResultRow]]:
+    sample = _sample(
+        report_format="both",
+        tests_with_logo_json=json.dumps(["moisture"]),
+        tests_without_logo_json=json.dumps(["total_ash"]),
+        tests_json=json.dumps(["moisture", "total_ash"]),
+    )
+    results = _results() + [
+        TestResultRow(
+            test_key="total_ash",
+            test_name="Total Ash",
+            method="IS 1288:1959",
+            unit="%",
+            inputs={},
+            result_value="2.10",
+            result_numeric=2.1,
+        ),
+    ]
+    return sample, results
+
+
+def _second_page_method_paragraph(doc: Document) -> Paragraph:
+    table = doc.tables[3]
+    return table.rows[HEADER_ROW_COUNT].cells[4].paragraphs[0]
+
+
+def _fill_both_pages(monkeypatch, fit):
+    def _pages(_doc):
+        raise AssertionError("second page must not be measured")
+
+    monkeypatch.setattr(
+        "services.test_report_food_docx._fit_jaggery_method_column",
+        fit,
+    )
+    monkeypatch.setattr(
+        "services.test_report_food_docx._docx_pdf_page_count",
+        _pages,
+    )
+    sample, results = _both_logo_sample()
+    docx_bytes = fill_food_test_report_docx_bytes(sample, _header(), results)
+    return Document(BytesIO(docx_bytes))
+
+
+def test_second_page_copies_first_method_size_without_measuring(monkeypatch):
+    calls = []
+
+    def _fit(doc):
+        calls.append(doc)
+        _set_method_value_font_size(doc.tables[1], 8)
+
+    doc = _fill_both_pages(monkeypatch, _fit)
+    value = _second_page_method_paragraph(doc)
+    assert len(calls) == 1
+    assert set(_text_run_sizes(value)) == {8}
+    assert _line_spacing(value) == ("240", "auto")
+    assert _text_run_sizes(doc.tables[3].rows[0].cells[4].paragraphs[0]) == [10]
+    assert "IS 1288:1959" in value.text
+
+
+def test_second_page_matches_first_when_first_page_fits(monkeypatch):
+    calls = []
+
+    def _fit(doc):
+        calls.append(doc)
+
+    doc = _fill_both_pages(monkeypatch, _fit)
+    value = _second_page_method_paragraph(doc)
+    first = doc.tables[1].rows[HEADER_ROW_COUNT].cells[4].paragraphs[0]
+    assert len(calls) == 1
+    assert set(_text_run_sizes(first)) == {9}
+    assert set(_text_run_sizes(value)) == set(_text_run_sizes(first))
+    assert _line_spacing(value) == ("240", "auto")

@@ -14,6 +14,8 @@ from datetime import date
 from typing import Optional
 
 from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 
 from services.document_templates import (
     MICRO_PROTOCOL_LAYOUT_PATH,
@@ -164,7 +166,9 @@ def _fill_micro_header_sample_values(
 def _result_display(result: Optional[TestResultRow]) -> str:
     if result is None:
         return ""
-    value = (result.result_value or "").strip()
+    from services.protocols.test_catalog import normalize_micro_result_text
+
+    value = normalize_micro_result_text((result.result_value or "").strip())
     unit = (result.unit or "").strip()
     if value and unit and unit.lower() not in value.lower():
         return f"{value} {unit}".strip()
@@ -235,6 +239,217 @@ def _apply_micro_protocol_keep_together(doc: Document) -> None:
         _set_paragraph_keep_lines(chain[-1])
 
 
+def _footer_blob(table) -> str:
+    return " ".join(
+        (cell.text or "") for row in table.rows for cell in row.cells
+    ).lower()
+
+
+def _remove_blank_analyzed_by_table(footer) -> None:
+    """Drop the empty Analyzed By / Checked By box. Keep Prepared & Issued by."""
+    for table in list(footer.tables):
+        blob = _footer_blob(table)
+        if "prepared" in blob or "reviewed" in blob or "disclaimer" in blob:
+            continue
+        if "analyzed by" in blob or "analysed by" in blob:
+            parent = table._tbl.getparent()
+            if parent is not None:
+                parent.remove(table._tbl)
+
+
+def _analyzed_by_paragraph_block(footer) -> list:
+    start = None
+    for paragraph in footer.paragraphs:
+        text = (paragraph.text or "").strip().lower()
+        if text.startswith("analyzed by") or text.startswith("analysed by"):
+            start = paragraph._p
+            break
+    if start is None:
+        return []
+    block = [start]
+    nxt = start.getnext()
+    while nxt is not None and nxt.tag == start.tag and len(block) < 3:
+        text = "".join(
+            (node.text or "") for node in nxt.iter() if node.tag.endswith("}t")
+        ).strip().lower()
+        if (
+            text.startswith("name")
+            or text.startswith("dated")
+            or text.startswith("checked by")
+            or "technical manager" in text
+        ):
+            block.append(nxt)
+            nxt = nxt.getnext()
+            continue
+        break
+    return block
+
+
+def _prepared_table_element(footer):
+    for table in footer.tables:
+        blob = _footer_blob(table)
+        if "prepared" in blob and ("issued" in blob or "reviewed" in blob):
+            return table._tbl
+    return None
+
+
+def _place_analyzed_by_above_prepared(footer) -> None:
+    """Filled Analyzed By lines sit above Prepared & Issued by, once."""
+    _remove_blank_analyzed_by_table(footer)
+    prepared = _prepared_table_element(footer)
+    block = _analyzed_by_paragraph_block(footer)
+    if prepared is None or not block:
+        return
+    for element in block:
+        parent = element.getparent()
+        if parent is not None:
+            parent.remove(element)
+        prepared.addprevious(element)
+
+
+def _place_micro_analyzed_by_above_prepared(doc: Document) -> None:
+    for section in doc.sections:
+        _place_analyzed_by_above_prepared(section.footer)
+        if section.different_first_page_header_footer:
+            _place_analyzed_by_above_prepared(section.first_page_footer)
+
+
+def _element_text(element) -> str:
+    return "".join(
+        (node.text or "") for node in element.iter() if node.tag == qn("w:t")
+    ).strip()
+
+
+def _blank_line_paragraph():
+    """One single-spaced line, with no extra space above or below."""
+    paragraph = OxmlElement("w:p")
+    properties = OxmlElement("w:pPr")
+    spacing = OxmlElement("w:spacing")
+    spacing.set(qn("w:before"), "0")
+    spacing.set(qn("w:after"), "0")
+    spacing.set(qn("w:line"), "240")
+    spacing.set(qn("w:lineRule"), "auto")
+    properties.append(spacing)
+    paragraph.append(properties)
+    return paragraph
+
+
+def _detach(element):
+    parent = element.getparent()
+    if parent is not None:
+        parent.remove(element)
+    return element
+
+
+def _drop_blank_paragraphs_after(anchor) -> None:
+    nxt = anchor.getnext()
+    while nxt is not None and nxt.tag == qn("w:p") and not _element_text(nxt):
+        following = nxt.getnext()
+        _detach(nxt)
+        nxt = following
+
+
+def _footer_with_disclaimer(doc: Document):
+    section = doc.sections[0]
+    footers = [section.footer]
+    if section.different_first_page_header_footer:
+        footers.insert(0, section.first_page_footer)
+    for footer in footers:
+        for table in footer.tables:
+            if "disclaimer" in _footer_blob(table):
+                return footer
+    return footers[0]
+
+
+def _move_disclaimer_under_results(doc: Document) -> None:
+    """One line between the results and the disclaimer. Signatures stay in the footer."""
+    if not doc.tables:
+        return
+    source = _footer_with_disclaimer(doc)
+    disclaimer = None
+    for table in source.tables:
+        if "disclaimer" in _footer_blob(table):
+            disclaimer = table._tbl
+            break
+    if disclaimer is None:
+        return
+    _detach(disclaimer)
+    results = doc.tables[0]._tbl
+    _drop_blank_paragraphs_after(results)
+    gap = _blank_line_paragraph()
+    results.addnext(gap)
+    gap.addnext(disclaimer)
+
+
+def _pin_signatures_to_footer_bottom(footer) -> None:
+    """Analyzed By, one line, then Prepared & Issued by, with no extra blanks."""
+    _remove_blank_analyzed_by_table(footer)
+    for table in list(footer.tables):
+        if "disclaimer" in _footer_blob(table):
+            _detach(table._tbl)
+    analyzed = list(_analyzed_by_paragraph_block(footer))
+    prepared = _prepared_table_element(footer)
+    if not analyzed or prepared is None:
+        return
+    for paragraph in analyzed:
+        _detach(paragraph)
+    _detach(prepared)
+    for child in list(footer._element):
+        if child.tag in {qn("w:p"), qn("w:tbl")}:
+            _detach(child)
+    for paragraph in analyzed:
+        footer._element.append(paragraph)
+    footer._element.append(_blank_line_paragraph())
+    footer._element.append(prepared)
+
+
+def _pin_micro_signatures_to_footer(doc: Document) -> None:
+    for section in doc.sections:
+        _pin_signatures_to_footer_bottom(section.footer)
+        if section.different_first_page_header_footer:
+            _pin_signatures_to_footer_bottom(section.first_page_footer)
+
+
+def _fit_micro_director_signature(doc: Document) -> None:
+    """Grow the approval row to the picture, and shrink the picture to the cell."""
+    from services.protocol_docx import _contain_water_director_signature
+
+    tables = list(doc.tables)
+    for section in doc.sections:
+        tables.extend(section.footer.tables)
+        if section.different_first_page_header_footer:
+            tables.extend(section.first_page_footer.tables)
+    for table in tables:
+        if "prepared" not in _footer_blob(table):
+            continue
+        if len(table.rows) < 2 or len(table.rows[1].cells) < 2:
+            continue
+        cell = table.rows[1].cells[1]
+        cols = _table_grid_col_twips(table)
+        col_twips = cols[1] if len(cols) > 1 else (cols[0] if cols else 0)
+        extents = cell._tc.findall(".//" + qn("wp:extent"))
+        if extents and col_twips > 0:
+            try:
+                cx = int(extents[0].get("cx") or 0)
+                cy = int(extents[0].get("cy") or 0)
+            except (TypeError, ValueError):
+                cx = cy = 0
+            # 1 twip = 635 EMU. Leave a small inset inside the cell border.
+            max_cx = max(col_twips - 200, 1) * 635
+            if cx > max_cx > 0 and cy > 0:
+                scale = max_cx / cx
+                new_cx = str(int(cx * scale))
+                new_cy = str(int(cy * scale))
+                for extent in extents:
+                    extent.set("cx", new_cx)
+                    extent.set("cy", new_cy)
+                for extent in cell._tc.findall(".//" + qn("a:ext")):
+                    if extent.get("cx"):
+                        extent.set("cx", new_cx)
+                        extent.set("cy", new_cy)
+        _contain_water_director_signature(cell)
+
+
 def _normalize_micro_protocol_tables(doc: Document) -> None:
     """Borders/fonts on body tables only (header/footer unchanged)."""
     for table in doc.tables:
@@ -276,10 +491,6 @@ def fill_micro_protocol_docx_bytes(
     _fill_micro_section_headers(doc, sample, header)
     _fill_micro_header_sample_values(doc, sample, header)
     _fill_micro_results_inplace(doc, by_key)
-    _fill_micro_disclaimer_inplace(doc, header)
-
-    _match_micro_tables_to_letterhead_width(doc)
-    _apply_micro_protocol_keep_together(doc)
     _normalize_micro_protocol_tables(doc)
 
     from services.protocol_docx import _protocol_micro_analyst
@@ -288,6 +499,13 @@ def fill_micro_protocol_docx_bytes(
         sample, header
     )
     _fill_water_footer_signature_blocks(doc, analyst=analyst)
+    _place_micro_analyzed_by_above_prepared(doc)
+    _move_disclaimer_under_results(doc)
+    _pin_micro_signatures_to_footer(doc)
+    _fill_micro_disclaimer_inplace(doc, header)
+    _match_micro_tables_to_letterhead_width(doc)
+    _fit_micro_director_signature(doc)
+    _apply_micro_protocol_keep_together(doc)
 
     buf = io.BytesIO()
     doc.save(buf)

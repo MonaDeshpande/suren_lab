@@ -230,6 +230,113 @@ def test_rebuild_stack_appends_manual_suffix_row():
     assert list(df["Sr. No"].astype(int)) == [1, 2]
 
 
+def _pending_row(sr_no: int, name: str, *, category: str = "Food") -> dict:
+    return {
+        "Sr. No": sr_no,
+        "Category": category,
+        "Name of sample": name,
+        "Code/batch no.": "1452",
+        "Sample qty.": "250 gm",
+        "Parameters": "FSSAI",
+        "_category_other": "",
+        "_sample_id": None,
+        "_status": "pending",
+    }
+
+
+def test_remove_applied_sample_is_not_restored_by_sync():
+    import streamlit as st
+
+    from ui.components import (
+        _SAMPLE_EDITOR_KEY,
+        _SAMPLE_EDITOR_LIVE_KEY,
+        remove_sample_row_at,
+        sync_sample_table_from_apply_stack,
+    )
+
+    live = _normalize_ctr_df(
+        pd.DataFrame(
+            [
+                _pending_row(1, "Jaggery Chikki"),
+                _pending_row(2, "Jaggery Chikki"),
+            ]
+        )
+    )
+    st.session_state[INTAKE_PACKAGE_APPLY_STACK_KEY] = [10, 20]
+    st.session_state[_SAMPLE_EDITOR_LIVE_KEY] = live
+    st.session_state[_SAMPLE_EDITOR_KEY] = live.copy()
+    st.session_state["intake_wl_keys_1"] = ["moisture"]
+    st.session_state["intake_wl_keys_2"] = ["protein"]
+    st.session_state["intake_row_package_id_2"] = 20
+    st.session_state["intake_method_2_ash"] = "IS 12711"
+    st.session_state["sample_row_param_0"] = "FSSAI"
+    st.session_state["sample_row_param_1"] = "Basic Nutrition"
+    try:
+        remove_sample_row_at(0)
+        sync_sample_table_from_apply_stack()
+        table = st.session_state[_SAMPLE_EDITOR_LIVE_KEY]
+        assert len(table) == 1
+        assert int(table.iloc[0]["Sr. No"]) == 1
+        assert st.session_state[INTAKE_PACKAGE_APPLY_STACK_KEY] == [20]
+        assert st.session_state["intake_wl_keys_1"] == ["protein"]
+        assert "intake_wl_keys_2" not in st.session_state
+        assert st.session_state["intake_row_package_id_1"] == 20
+        assert st.session_state["intake_method_1_ash"] == "IS 12711"
+        assert "intake_method_2_ash" not in st.session_state
+        assert st.session_state["sample_row_param_0"] == "Basic Nutrition"
+        assert "sample_row_param_1" not in st.session_state
+    finally:
+        for key in (
+            INTAKE_PACKAGE_APPLY_STACK_KEY,
+            _SAMPLE_EDITOR_LIVE_KEY,
+            _SAMPLE_EDITOR_KEY,
+            "intake_wl_keys_1",
+            "intake_wl_keys_2",
+            "intake_row_package_id_1",
+            "intake_row_package_id_2",
+            "intake_method_1_ash",
+            "intake_method_2_ash",
+            "sample_row_param_0",
+            "sample_row_param_1",
+        ):
+            st.session_state.pop(key, None)
+
+
+def test_remove_manual_row_leaves_apply_stack():
+    import streamlit as st
+
+    from ui.components import (
+        _SAMPLE_EDITOR_KEY,
+        _SAMPLE_EDITOR_LIVE_KEY,
+        remove_sample_row_at,
+    )
+
+    live = _normalize_ctr_df(
+        pd.DataFrame(
+            [
+                _pending_row(1, "Jaggery Chikki"),
+                _pending_row(2, "Potable Water", category="Water"),
+            ]
+        )
+    )
+    st.session_state[INTAKE_PACKAGE_APPLY_STACK_KEY] = [10]
+    st.session_state[_SAMPLE_EDITOR_LIVE_KEY] = live
+    st.session_state[_SAMPLE_EDITOR_KEY] = live.copy()
+    try:
+        remove_sample_row_at(1)
+        table = st.session_state[_SAMPLE_EDITOR_LIVE_KEY]
+        assert len(table) == 1
+        assert table.iloc[0]["Name of sample"] == "Jaggery Chikki"
+        assert st.session_state[INTAKE_PACKAGE_APPLY_STACK_KEY] == [10]
+    finally:
+        for key in (
+            INTAKE_PACKAGE_APPLY_STACK_KEY,
+            _SAMPLE_EDITOR_LIVE_KEY,
+            _SAMPLE_EDITOR_KEY,
+        ):
+            st.session_state.pop(key, None)
+
+
 def test_clear_ctr_form_state_removes_apply_stack():
     import streamlit as st
 

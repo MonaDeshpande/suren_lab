@@ -10,6 +10,7 @@ from services.custom_formulas import (
     _validate_inputs,
     build_lab_test,
     custom_formula_select_label,
+    custom_formula_select_map,
     invalidate_cache,
 )
 from services.protocols.test_catalog import CATEGORY_FOOD, missing_required_inputs
@@ -63,8 +64,34 @@ class TestBuildLabTest:
 
     def test_select_label(self):
         label = custom_formula_select_label(_sample_record())
-        assert "Extraneous Matter" in label
-        assert "FSSAI" in label
+        assert label == "Extraneous Matter (on dry basis)"
+        assert "FSSAI" not in label
+
+    def test_select_map_keeps_key_when_names_repeat(self):
+        first = _sample_record()
+        second = CustomFormula(
+            id=9,
+            test_key="custom_9",
+            name=first.name,
+            method="Other method",
+            unit="%",
+            category=CATEGORY_FOOD,
+            package_type=None,
+            formula_display=first.formula_display,
+            expression=first.expression,
+            formula_kind="expression",
+            version_label="Default",
+            base_test_key="custom_9",
+            use_dry_basis=True,
+            moisture_input_key=None,
+            is_active=True,
+            is_validated=True,
+            current_version_no=1,
+            inputs=list(first.inputs),
+        )
+        mapped = custom_formula_select_map([first, second])
+        assert mapped[f"{first.name} (custom_7)"] == "custom_7"
+        assert mapped[f"{first.name} (custom_9)"] == "custom_9"
 
     def test_status_kind_returns_text_only(self):
         rec = CustomFormula(

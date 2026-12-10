@@ -490,6 +490,39 @@ _ROW_WIDGET_PREFIXES = (
     "sample_row_name_",
     "sample_row_batch_",
 )
+# Longer stems first so intake_method_edit_for_ is not read as intake_method_.
+_INTAKE_SR_PREFIXES = (
+    "intake_pending_clear_package_",
+    "intake_row_package_id_",
+    "intake_tests_customized_",
+    "intake_formula_preview_",
+    "intake_package_cleared_",
+    "intake_pending_restore_",
+    "intake_pending_remove_",
+    "intake_removed_tests_",
+    "intake_inactive_keys_",
+    "intake_package_purge_",
+    "intake_resolved_fp_",
+    "intake_named_method_",
+    "intake_named_remark_",
+    "intake_named_remove_",
+    "intake_named_tests_",
+    "intake_named_name_",
+    "intake_named_add_",
+    "intake_method_edit_for_",
+    "intake_method_edit_",
+    "intake_method_save_",
+    "intake_method_del_",
+    "intake_method_new_",
+    "intake_method_add_",
+    "intake_nwl_labels_",
+    "intake_wl_labels_",
+    "intake_nwl_keys_",
+    "intake_wl_keys_",
+    "intake_method_",
+    "intake_remark_",
+    "test_package_type_",
+)
 
 
 def _widget_index(prefix: str, key: str) -> int | None:
@@ -955,8 +988,55 @@ def set_sample_row_text(row_index: int, column: str, value: str) -> None:
     _mark_category_widgets_stale()
 
 
+def _indexed_key_tail(prefix: str, key: str) -> tuple[int, str] | None:
+    """Row number and the text after it, for a per-row session key."""
+    rest = key[len(prefix) :]
+    digits, sep, tail = rest.partition("_")
+    if not digits.isdigit():
+        return None
+    return int(digits), (sep + tail if sep else "")
+
+
+def _reindex_widget_keys(prefixes: tuple[str, ...], removed: int) -> None:
+    """Drop keys for *removed* and move later rows down by one."""
+    drops: list[str] = []
+    moves: list[tuple[int, str, str]] = []
+    for key in list(st.session_state.keys()):
+        name = str(key)
+        for prefix in prefixes:
+            if not name.startswith(prefix):
+                continue
+            parsed = _indexed_key_tail(prefix, name)
+            if parsed is None:
+                break
+            index, tail = parsed
+            if index == removed:
+                drops.append(name)
+            elif index > removed:
+                moves.append((index, name, f"{prefix}{index - 1}{tail}"))
+            break
+    for key in drops:
+        st.session_state.pop(key, None)
+    for _index, old, new in sorted(moves):
+        st.session_state[new] = st.session_state.pop(old)
+
+
 def remove_sample_row_at(row_index: int) -> None:
     """Remove a row by position; raises if sample is not pending."""
+    base = _sample_editor_df_for_render()
+    if row_index < 0 or row_index >= len(base):
+        return
+    status = str(base.iloc[row_index].get("_status") or "pending")
+    if status != "pending":
+        raise ValueError(
+            "Cannot remove this sample — analyst work has already started."
+        )
+    stack = list(st.session_state.get(INTAKE_PACKAGE_APPLY_STACK_KEY, []) or [])
+    if row_index < len(stack):
+        stack.pop(row_index)
+        st.session_state[INTAKE_PACKAGE_APPLY_STACK_KEY] = stack
+    _reindex_widget_keys(_SR_WIDGET_PREFIXES + _INTAKE_SR_PREFIXES, row_index + 1)
+    _reindex_widget_keys(_ROW_WIDGET_PREFIXES, row_index)
 
     def mut(df: pd.DataFrame) -> pd.DataFrame:
         if row_index < 0 or row_index >= len(df):

@@ -163,6 +163,15 @@ def test_fill_micro_report_docx():
             result_numeric=None,
         ),
         TestResultRow(
+            test_key="t_coliform",
+            test_name="T.coliform",
+            method="IS 5401(Part-2):2018",
+            unit="cfu/gm",
+            inputs={"result_value": "<1. 0*10^1", "result_unit": "cfu/gm"},
+            result_value="<1. 0*10^1",
+            result_numeric=None,
+        ),
+        TestResultRow(
             test_key="e_coli",
             test_name="E. Coli",
             method="IS 5887 (Part - 1 ) : 1976 RA 2018",
@@ -219,6 +228,22 @@ def test_fill_micro_report_docx():
     )
     result_cell = results_table.rows[tpc_row].cells[2].text
     assert "3.0 x 10³ cfu/gm" in result_cell or "3.0 x 10" in result_cell
+    coliform_row = next(
+        i
+        for i in range(2, len(results_table.rows))
+        if "T.coliform" in results_table.rows[i].cells[1].text
+        or "T. coliform" in results_table.rows[i].cells[1].text
+    )
+    coliform_cell = results_table.rows[coliform_row].cells[2].text
+    assert "<1.0 x 10" in coliform_cell and "cfu/gm" in coliform_cell
+    assert "*" not in coliform_cell and "^" not in coliform_cell
+    superscript = "".join(
+        run.text
+        for paragraph in results_table.rows[coliform_row].cells[2].paragraphs
+        for run in paragraph.runs
+        if run.font.superscript
+    )
+    assert superscript == "1" or "10¹" in coliform_cell
     assert "Sample submitted by the customer" in full_text
     body_text = "\n".join(p.text for p in doc.paragraphs)
     assert "Dr. Surendra Nashikkar" in body_text

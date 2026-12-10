@@ -9,7 +9,6 @@ from io import BytesIO
 import pytest
 from docx import Document
 
-from services.document_templates import MICRO_PROTOCOL_LAYOUT_PATH
 from services.micro_protocol_docx import (
     MICRO_PROTOCOL_TEMPLATE,
     fill_micro_protocol_docx_bytes,
@@ -61,8 +60,85 @@ def _header() -> ProtocolHeader:
     )
 
 
-def _reference_micro_document() -> Document:
-    return Document(str(MICRO_PROTOCOL_LAYOUT_PATH))
+def _body_flow(doc: Document) -> list[tuple[str, str]]:
+    items: list[tuple[str, str]] = []
+    for child in doc.element.body:
+        tag = child.tag.split("}")[-1]
+        if tag not in {"p", "tbl"}:
+            continue
+        text = "".join(
+            (node.text or "") for node in child.iter() if node.tag.endswith("}t")
+        ).strip()
+        items.append((tag, text.lower()))
+    return items
+
+
+def _part_flow(element) -> list[tuple[str, str]]:
+    items: list[tuple[str, str]] = []
+    for child in element:
+        tag = child.tag.split("}")[-1]
+        if tag not in {"p", "tbl"}:
+            continue
+        text = "".join(
+            (node.text or "") for node in child.iter() if node.tag.endswith("}t")
+        ).strip()
+        items.append((tag, text.lower()))
+    return items
+
+
+def _assert_disclaimer_under_results(doc: Document) -> None:
+    """One line under the results, then the disclaimer. Signatures stay in the footer."""
+    items = _body_flow(doc)
+    results_at = next(
+        index
+        for index, (kind, text) in enumerate(items)
+        if kind == "tbl" and "name of test" in text
+    )
+    disclaimer_at = next(
+        index
+        for index, (kind, text) in enumerate(items)
+        if kind == "tbl" and "disclaimer" in text
+    )
+    assert items[results_at + 1 : disclaimer_at] == [("p", "")]
+    body_text = " ".join(text for _kind, text in items)
+    assert "analyzed by" not in body_text
+    assert "prepared" not in body_text
+
+
+def _assert_signatures_at_footer_bottom(footer) -> None:
+    """Analyzed By, one line, then Prepared & Issued by."""
+    items = _part_flow(footer._element)
+    analyzed_at = next(
+        index
+        for index, (kind, text) in enumerate(items)
+        if kind == "p" and text.startswith("analyzed by")
+    )
+    prepared_at = next(
+        index
+        for index, (kind, text) in enumerate(items)
+        if kind == "tbl" and "prepared" in text
+    )
+    between = items[analyzed_at + 1 : prepared_at]
+    assert between[-1] == ("p", "")
+    assert any(text.startswith("dated signature") for _kind, text in between)
+    assert any(text.startswith("name") for _kind, text in between)
+    assert "disclaimer" not in " ".join(text for _kind, text in items)
+
+
+def _identity_values(part) -> tuple[str, str, str]:
+    """Protocol no, issued-to, and issued-by from a header part."""
+    for table in part.tables:
+        if not table.rows or len(table.columns) < 6:
+            continue
+        row = table.rows[0]
+        blob = " ".join(cell.text.lower() for cell in row.cells)
+        if "protocol" in blob and "issued" in blob:
+            return (
+                row.cells[1].text.strip(),
+                row.cells[3].text.strip(),
+                row.cells[5].text.strip(),
+            )
+    return "", "", ""
 
 
 def _table_grid_col_twips(table) -> list[int]:
@@ -104,8 +180,17 @@ class TestMicroProtocolDocx:
                 test_name="Total Plate Count",
                 method="IS:5402:2018",
                 unit="cfu/gm",
-                inputs={"result_value": "3.0 x 10³", "result_unit": "cfu/gm"},
-                result_value="3.0 x 10³",
+                inputs={"result_value": "3.0 * 10^3", "result_unit": "cfu/gm"},
+                result_value="3.0 * 10^3",
+                result_numeric=None,
+            ),
+            TestResultRow(
+                test_key="t_coliform",
+                test_name="T.coliform",
+                method="IS 5401(Part-2):2018",
+                unit="cfu/gm",
+                inputs={"result_value": "<1. 0*10^1", "result_unit": "cfu/gm"},
+                result_value="<1. 0*10^1",
                 result_numeric=None,
             ),
             TestResultRow(
@@ -132,6 +217,14 @@ class TestMicroProtocolDocx:
         )
         assert proto == "P-MICRO-001"
         assert issued_to == "Analyst User"
+        section = doc.sections[0]
+        if section.different_first_page_header_footer:
+            first_proto, first_to, first_by = _identity_values(
+                section.first_page_header
+            )
+            assert first_proto == "P-MICRO-001"
+            assert first_to == "Analyst User"
+            assert first_by == "Reception"
 
         t_sample = _micro_header_sample_table(doc.sections[0])
         assert t_sample is not None
@@ -144,15 +237,16 @@ class TestMicroProtocolDocx:
         assert t_results.rows[2].cells[0].text.strip() == "1"
         assert "Total Plate Count" in t_results.rows[2].cells[1].text
         result_cell = t_results.rows[2].cells[2].text
-        assert "3.0 x 10" in result_cell and "cfu/gm" in result_cell
+        assert result_cell == "3.0 x 10³ cfu/gm"
+        assert "*" not in result_cell and "^" not in result_cell
+        coliform_cell = t_results.rows[3].cells[2].text
+        assert coliform_cell == "<1.0 x 10¹ cfu/gm"
+        assert "*" not in coliform_cell and "^" not in coliform_cell
         assert "Absent" not in result_cell
         assert "IS:5402:2018" in t_results.rows[2].cells[3].text
         assert "Absent cfu/25g" in t_results.rows[4].cells[2].text
 
     def test_disclaimer_renders_once_at_end_when_in_template(self):
-        ref = _reference_micro_document()
-        if not _reference_has_disclaimer_table(ref):
-            pytest.skip("Template has no disclaimer table yet")
         from services.protocol_store import default_protocol_disclaimer_text
 
         doc = Document(
@@ -168,23 +262,45 @@ class TestMicroProtocolDocx:
         disc_text = disclaimer_tables[0].rows[0].cells[0].text
         first_line = default_protocol_disclaimer_text().splitlines()[0].strip()
         assert first_line in disc_text
+        _assert_disclaimer_under_results(doc)
+        section = doc.sections[0]
+        for footer in (section.footer, section.first_page_footer):
+            _assert_signatures_at_footer_bottom(footer)
 
     def test_water_style_footer_with_director(self):
         from docx.oxml.ns import qn
 
         docx_bytes = fill_micro_protocol_docx_bytes(_sample(), _header(), [])
         doc = Document(BytesIO(docx_bytes))
-        footer_text = ""
-        for section in doc.sections:
-            for table in section.footer.tables:
-                for row in table.rows:
-                    for cell in row.cells:
-                        footer_text += "\n" + cell.text
-        assert "Reviewed" in footer_text and "Approved" in footer_text
-        assert "Surendra" in footer_text
-        assert doc.sections[0].footer.tables
-        director_cell = doc.sections[0].footer.tables[0].rows[1].cells[1]
+        _assert_disclaimer_under_results(doc)
+        section = doc.sections[0]
+        for footer in (section.footer, section.first_page_footer):
+            _assert_signatures_at_footer_bottom(footer)
+        prepared = next(
+            table
+            for table in section.first_page_footer.tables
+            if "prepared" in " ".join(
+                cell.text for row in table.rows for cell in row.cells
+            ).lower()
+        )
+        assert "Reviewed" in prepared.rows[1].cells[0].text
+        assert "Surendra" in prepared.rows[1].cells[1].text
+        director_cell = prepared.rows[1].cells[1]
         assert director_cell._element.findall(".//" + qn("a:blip"))
+        extent = director_cell._tc.find(".//" + qn("wp:extent"))
+        assert extent is not None
+        cx = int(extent.get("cx") or 0)
+        cy = int(extent.get("cy") or 0)
+        grid = prepared._tbl.tblGrid
+        cols = [
+            int(col.get(qn("w:w")))
+            for col in grid.findall(qn("w:gridCol"))
+            if col.get(qn("w:w"))
+        ]
+        assert cx <= cols[1] * 635
+        row_height = prepared.rows[1]._tr.find(qn("w:trPr")).find(qn("w:trHeight"))
+        assert row_height.get(qn("w:hRule")) == "atLeast"
+        assert int(row_height.get(qn("w:val"))) * 635 >= cy
         from tests.unit.test_protocol_flow import _water_section_header_identity
 
         sample = _sample(assigned_micro_analyst_name="Micro Assignee")
@@ -250,13 +366,3 @@ class TestMicroProtocolDocx:
             pytest.skip(
                 f"Word/LibreOffice PDF not available for smoke file: {pdf_err}"
             )
-
-
-def _reference_has_disclaimer_table(ref: Document) -> bool:
-    for table in ref.tables:
-        blob = " ".join(
-            (cell.text or "") for row in table.rows for cell in row.cells
-        ).lower()
-        if "disclaimer" in blob:
-            return True
-    return False

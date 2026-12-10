@@ -247,10 +247,16 @@ def _superscript_exp_to_int(sup: str) -> int | None:
         return int(plain)
     except ValueError:
         return None
+def _micro_result_with_unit(formatted: str, unit: str | None) -> str:
+    text = (unit or "").strip()
+    if text:
+        return f"{formatted} {text}"
+    return formatted
 def normalize_micro_result_text(text: str) -> str:
     """Turn 3.0*10^3, 3.0 x 10^3, or 3.0e3 into 3.0 x 10³.
 
     The mantissa is kept as typed. A leading comparator is kept.
+    A trailing unit such as cfu/gm stays after the superscript.
     Plain results such as Absent or < 10 are unchanged.
     """
     import re
@@ -258,38 +264,50 @@ def normalize_micro_result_text(text: str) -> str:
     raw = text.strip()
     if not raw:
         return raw
+    # "1. 0" and "1 .0" are the same mantissa. Leave non-scientific text as typed.
+    compact = re.sub(r"(?<=\d)\s*\.\s*(?=\d)", ".", raw)
     cmp_man = r"(?P<cmp><=|>=|≤|≥|<|>)?\s*(?P<man>\d+(?:\.\d+)?)"
+    unit = r"(?:\s+(?P<unit>[A-Za-zµμ][A-Za-z0-9/µμ.%]*))?"
     already = re.fullmatch(
-        rf"\s*{cmp_man}\s*[x×X]\s*10\s*(?P<sup>[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+)\s*",
-        raw,
+        rf"\s*{cmp_man}\s*[x×X]\s*10\s*(?P<sup>[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+){unit}\s*",
+        compact,
     )
     if already:
         exp = _superscript_exp_to_int(already.group("sup"))
         if exp is not None:
-            return _format_typed_micro_scientific(
-                already.group("cmp") or "",
-                already.group("man"),
-                exp,
+            return _micro_result_with_unit(
+                _format_typed_micro_scientific(
+                    already.group("cmp") or "",
+                    already.group("man"),
+                    exp,
+                ),
+                already.group("unit"),
             )
     sci = re.fullmatch(
-        rf"\s*{cmp_man}\s*[*x×X]\s*10\s*\^\s*(?P<exp>[+-]?\d+)\s*",
-        raw,
+        rf"\s*{cmp_man}\s*[*x×X]\s*10\s*\^\s*(?P<exp>[+-]?\d+){unit}\s*",
+        compact,
     )
     if sci:
-        return _format_typed_micro_scientific(
-            sci.group("cmp") or "",
-            sci.group("man"),
-            int(sci.group("exp")),
+        return _micro_result_with_unit(
+            _format_typed_micro_scientific(
+                sci.group("cmp") or "",
+                sci.group("man"),
+                int(sci.group("exp")),
+            ),
+            sci.group("unit"),
         )
     enot = re.fullmatch(
-        rf"\s*{cmp_man}\s*[eE]\s*(?P<exp>[+-]?\d+)\s*",
-        raw,
+        rf"\s*{cmp_man}\s*[eE]\s*(?P<exp>[+-]?\d+){unit}\s*",
+        compact,
     )
     if enot:
-        return _format_typed_micro_scientific(
-            enot.group("cmp") or "",
-            enot.group("man"),
-            int(enot.group("exp")),
+        return _micro_result_with_unit(
+            _format_typed_micro_scientific(
+                enot.group("cmp") or "",
+                enot.group("man"),
+                int(enot.group("exp")),
+            ),
+            enot.group("unit"),
         )
     return raw
 def _calc_micro_result(inputs: dict, _ctx: dict) -> tuple[str, Optional[float]]:

@@ -1332,8 +1332,18 @@ def deactivate_formula(formula_id: int, actor=None) -> None:
 
 
 def custom_formula_select_label(rec: CustomFormula) -> str:
-    """Label for Reception multiselect."""
-    parts = [rec.name]
-    if rec.method:
-        parts.append(f"[{rec.method}]")
-    return " ".join(parts)
+    """Label for Reception multiselect. The method stays off the name."""
+    return (rec.name or "").strip() or (rec.test_key or "").strip()
+
+
+def custom_formula_select_map(formulas: list[CustomFormula]) -> dict[str, str]:
+    """Map a display label to its test key. A repeated name keeps the key."""
+    names = [custom_formula_select_label(rec) for rec in formulas]
+    counts: dict[str, int] = {}
+    for name in names:
+        counts[name] = counts.get(name, 0) + 1
+    mapped: dict[str, str] = {}
+    for rec, name in zip(formulas, names):
+        label = name if counts.get(name, 0) == 1 else f"{name} ({rec.test_key})"
+        mapped[label] = rec.test_key
+    return mapped

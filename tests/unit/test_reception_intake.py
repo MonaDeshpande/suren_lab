@@ -677,3 +677,122 @@ def test_renamed_sample_save_keeps_package_and_report_name(monkeypatch):
     _sync_food_product_memory_defaults([sample], None)
     assert sample.package_id == 60
     assert sample.sample_name == "Jaggery Black"
+
+
+class TestPackageListWhenDropdownEmpty:
+    """Empty with-logo / without-logo dropdowns follow the package lists."""
+
+    def test_both_empty_uses_package_lists(self):
+        from services.samples import REPORT_FORMAT_BOTH
+        from ui.components import logo_lists_for_report
+
+        wl, nwl = logo_lists_for_report(
+            [],
+            [],
+            ["moisture", "protein"],
+            ["total_fat"],
+            explicit=False,
+            report_format=REPORT_FORMAT_BOTH,
+        )
+        assert wl == ["moisture", "protein"]
+        assert nwl == ["total_fat"]
+
+    def test_with_logo_picks_keep_package_without_logo(self):
+        from services.samples import REPORT_FORMAT_BOTH
+        from ui.components import logo_lists_for_report
+
+        wl, nwl = logo_lists_for_report(
+            ["ash"],
+            [],
+            ["moisture", "protein"],
+            ["total_fat"],
+            explicit=False,
+            report_format=REPORT_FORMAT_BOTH,
+        )
+        assert wl == ["ash"]
+        assert nwl == ["total_fat"]
+
+    def test_both_picks_replace_package_lists(self):
+        from services.samples import REPORT_FORMAT_BOTH
+        from ui.components import logo_lists_for_report
+
+        wl, nwl = logo_lists_for_report(
+            ["ash"],
+            ["sulphur_dioxide"],
+            ["moisture", "protein"],
+            ["total_fat"],
+            explicit=False,
+            report_format=REPORT_FORMAT_BOTH,
+        )
+        assert wl == ["ash"]
+        assert nwl == ["sulphur_dioxide"]
+
+    def test_explicit_empty_does_not_use_package(self):
+        from services.samples import REPORT_FORMAT_BOTH
+        from ui.components import logo_lists_for_report
+
+        wl, nwl = logo_lists_for_report(
+            [],
+            [],
+            ["moisture", "protein"],
+            ["total_fat"],
+            explicit=True,
+            report_format=REPORT_FORMAT_BOTH,
+        )
+        assert wl == []
+        assert nwl == []
+
+    def test_cleared_or_customized_session_skips_package(self):
+        from ui import components as ui_components
+
+        resolved = _jaggery_resolved()
+        cleared = _SessionState(
+            {
+                "intake_package_cleared_1": True,
+                "intake_wl_keys_1": [],
+                "intake_nwl_keys_1": [],
+            }
+        )
+        with patch.object(ui_components.st, "session_state", cleared):
+            wl, nwl = ui_components.intake_effective_logo_lists(
+                1, resolved, report_format="both"
+            )
+        assert wl == []
+        assert nwl == []
+
+        customized = _SessionState(
+            {
+                "intake_tests_customized_1": True,
+                "intake_wl_keys_1": [],
+                "intake_nwl_keys_1": [],
+            }
+        )
+        with patch.object(ui_components.st, "session_state", customized):
+            wl, nwl = ui_components.intake_effective_logo_lists(
+                1, resolved, report_format="both"
+            )
+        assert wl == []
+        assert nwl == []
+
+    def test_remove_from_empty_dropdown_keeps_the_rest_of_the_package(self):
+        from ui import components as ui_components
+
+        resolved = _jaggery_resolved()
+        state = _SessionState(
+            {
+                "intake_pending_remove_1": "protein",
+                "intake_wl_keys_1": [],
+                "intake_nwl_keys_1": [],
+                "intake_wl_labels_1": [],
+                "intake_nwl_labels_1": [],
+            }
+        )
+        _, wl_map = ui_components._intake_test_label_options(
+            ["moisture", "protein"]
+        )
+        _, nwl_map = ui_components._intake_test_label_options(["total_fat"])
+        with patch.object(ui_components.st, "session_state", state):
+            ui_components._apply_queued_sample_test_edits(1, resolved, wl_map, nwl_map)
+        assert state["intake_wl_keys_1"] == ["moisture"]
+        assert state["intake_nwl_keys_1"] == ["total_fat"]
+        assert state["intake_tests_customized_1"] is True
