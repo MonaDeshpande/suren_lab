@@ -453,9 +453,9 @@ def _water_template_worksheet_reference_table():
     if not WATER_TEMPLATE_PATH.exists():
         return None
     ref = Document(str(WATER_TEMPLATE_PATH))
-    if len(ref.tables) <= 4:
+    if len(ref.tables) <= WATER_REF_TABLE_TDS:
         return None
-    return ref.tables[4]
+    return ref.tables[WATER_REF_TABLE_TDS]
 def _water_micro_appendix_reference_document() -> Document | None:
     if not WATER_POTABILITY_MICRO_APPENDIX_PATH.exists():
         return None

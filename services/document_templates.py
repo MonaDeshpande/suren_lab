@@ -72,7 +72,7 @@ PROTOCOL_LETTERHEAD_LOGO_PATH = REFERENCE / "surendra_lab_logo.png"
 JAGGERY_PROTOCOL_PATH = REFERENCE / "Jaggery Protocol LLP.docx"
 NUTRITION_PROTOCOL_PATH = REFERENCE / "Basic Nutrition Protocol 2026.docx"
 # Read-only layout master for water protocols (filled in memory; not modified on save).
-WATER_PROTOCOL_PATH = REFERENCE / "Water protocol 2025.docx"
+WATER_PROTOCOL_PATH = REFERENCE / "Water protocol updated_15_DEC_26.docx"
 MICRO_PROTOCOL_LAYOUT_PATH = REFERENCE / "Micro Protocol_template.docx"
 # Legacy full-body file (unused when layout template exists; fill-in-place uses layout only).
 MICRO_PROTOCOL_LEGACY_BODY_PATH = REFERENCE / "Micro Protocol.docx"

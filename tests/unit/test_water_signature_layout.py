@@ -36,12 +36,13 @@ def test_calcium_fraction_rows_use_denominator_paragraph_1():
     assert calcium["calcium_caco3"] == ((6, 7), 1)
 
 
-def test_chemical_only_prune_drops_micro_observation_heading():
+def test_chemical_template_keeps_result_table_without_embedded_micro():
     from services.document_templates import WATER_PROTOCOL_PATH
     from services.protocol_docx import _prune_water_template_micro_appendix
 
     doc = Document(str(WATER_PROTOCOL_PATH))
     _prune_water_template_micro_appendix(doc)
     body = "\n".join(p.text or "" for p in doc.paragraphs)
-    assert "OBSERVATION TABLE:" in body
+    assert "Result Table" in body
+    assert "Other Tests" in body
     assert "Observation Table:" not in body

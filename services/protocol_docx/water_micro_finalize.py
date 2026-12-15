@@ -331,6 +331,32 @@ def _fill_water_footer_signature_part(
                 ref_line=ref2 or None,
             )
         idx += 3
+def _is_water_analyzed_by_signature_table(table: Table) -> bool:
+    if len(table.rows) < 2:
+        return False
+    top = " ".join(_cell_text(c) for c in table.rows[0].cells).lower()
+    if "signature" not in top:
+        return False
+    left = _cell_text(table.rows[1].cells[0]).lower()
+    return "analyzed by" in left or "analysed by" in left
+def _fill_water_body_analyst_signature(doc: Document, analyst: str) -> None:
+    """Write the analyst on the Name line of the 15 Dec body signature table."""
+    name = (analyst or "").strip()
+    if not name:
+        return
+    for table in doc.tables:
+        if not _is_water_analyzed_by_signature_table(table):
+            continue
+        cell = table.rows[1].cells[0]
+        for para in cell.paragraphs:
+            if (para.text or "").strip().lower().startswith("name"):
+                _set_paragraph_text(para, f"Name: {name}")
+                return
+def _water_reference_uses_legacy_footer() -> bool:
+    ref = _water_reference_document()
+    if ref is None or not ref.sections:
+        return False
+    return _footer_has_water_protocol_table(ref.sections[0].footer)
 def _fill_water_footer_signature_blocks(doc: Document, *, analyst: str) -> None:
     """Analyzed By / name / date in footer on every page; Checked By stays on the right."""
     analyst = (analyst or "").strip() or "Name"
@@ -1507,11 +1533,10 @@ def _finalize_water_protocol_doc(
     _sync_water_body_tables_from_reference(doc)
     _fill_water_repeat_protocol_headers(doc, sample, header)
     _apply_water_reference_pagination(doc)
-    if not WATER_REF_REPEAT_HEADER_INDICES:
-        _ensure_observation_section_starts_page_2(doc)
     _apply_cant_split_all_water_body_tables(doc)
     _remove_water_body_prepared_signoff_tables(doc)
-    _strip_water_body_signature_blocks(doc)
+    if _water_reference_uses_legacy_footer():
+        _strip_water_body_signature_blocks(doc)
     _ensure_water_protocol_section_headers(doc, sample, header, has_micro=has_micro)
     _apply_water_section_page_groups(doc)
     _apply_water_worksheet_page_layout(doc)
@@ -1549,17 +1574,24 @@ def _finalize_water_protocol_doc(
     _restore_water_formula_description_layouts_in_doc(doc, by_key)
     _apply_water_whole_worksheet_keep_together(doc)
     analyst = (generated_by or "").strip() or _protocol_chemical_analyst(sample, header)
-    _strip_water_body_signature_blocks(doc)
+    legacy_footer = _water_reference_uses_legacy_footer()
+    if legacy_footer:
+        _strip_water_body_signature_blocks(doc)
     _ensure_water_protocol_footers(doc)
     _style_water_footer_tables(doc)
-    _restore_water_footer_director_approval(doc)
+    if legacy_footer:
+        _restore_water_footer_director_approval(doc)
     _match_water_tables_to_header_width(doc)
-    _fill_water_footer_signature_blocks(doc, analyst=analyst)
+    _fill_water_body_analyst_signature(doc, analyst)
+    if legacy_footer:
+        _fill_water_footer_signature_blocks(doc, analyst=analyst)
     if has_micro:
         _append_water_micro_cca_page(
             doc, sample, header, by_key, generated_at=generated_at
         )
-        _fill_water_footer_signature_blocks(doc, analyst=analyst)
+        _fill_water_body_analyst_signature(doc, analyst)
+        if legacy_footer:
+            _fill_water_footer_signature_blocks(doc, analyst=analyst)
     _bold_protocol_test_names(doc)
 
 
@@ -1658,12 +1690,19 @@ def _normalize_water_page1_sample_table(
     *,
     table: Table | None = None,
 ) -> None:
-    """Reduce page-1 body sample table to 2×4; protocol identity stays in section header."""
+    """Leave the 15 Dec 2×6 sample block intact. Older grids still collapse to 2×4."""
     if table is None:
         if doc is None or not doc.tables:
             return
         table = doc.tables[0]
     if not table.rows or _is_summary_table(table):
+        return
+    first_label = (table.rows[0].cells[0].text or "").strip().lower()
+    if (
+        len(table.rows) >= 2
+        and len(table.columns) >= 6
+        and first_label.startswith("sample name")
+    ):
         return
 
     if len(table.rows) >= 4 and len(table.columns) >= 8:

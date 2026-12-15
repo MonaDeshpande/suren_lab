@@ -338,11 +338,11 @@ TEST_CATALOG: dict[str, LabTest] = {
         ],
         calculate=_calc_total_sugar,
     ),
-    # --- Water (reference/Water protocol 2025.docx) ---
+    # --- Water (reference/Water protocol updated_15_DEC_26.docx) ---
     "ph": LabTest(
         key="ph",
         name="pH (at 25°C)",
-        method="IS 3025 : Part 11",
+        method="IS 3025: Part 11",
         unit="",
         formula_display="Record pH at 25°C.",
         inputs=[InputField("ph_value", "pH at 25°C", "")],
@@ -353,7 +353,7 @@ TEST_CATALOG: dict[str, LabTest] = {
     "tds": LabTest(
         key="tds",
         name="Total Dissolved Solids (TDS)",
-        method="IS 3025 : Part 16",
+        method="IS 3025: Part 16",
         unit="mg/L",
         formula_display="TDS (mg/L) = (W2 - W1) × 1000 × 1000 / W",
         inputs=[
@@ -367,7 +367,7 @@ TEST_CATALOG: dict[str, LabTest] = {
     "chlorides": LabTest(
         key="chlorides",
         name="Chlorides as Cl",
-        method="IS 3025 : Part 32",
+        method="IS 3025: Part 32",
         unit="mg/L",
         formula_display="Chloride (mg/L) = (V1 - V2) × N × 35.45 × 1000 / V3",
         inputs=[
@@ -382,7 +382,7 @@ TEST_CATALOG: dict[str, LabTest] = {
     "total_alkalinity": LabTest(
         key="total_alkalinity",
         name="Total Alkalinity as CaCO₃",
-        method="IS 3025 : Part 23",
+        method="IS 3025: Part 23",
         unit="mg/L",
         formula_display="Alkalinity (mg/L) as CaCO₃ = A × N × 50000 / V",
         inputs=[
@@ -396,7 +396,7 @@ TEST_CATALOG: dict[str, LabTest] = {
     "conductivity": LabTest(
         key="conductivity",
         name="Conductivity at 25°C",
-        method="IS 3025 : Part 14",
+        method="IS 3025: Part 14",
         unit="µs/cm",
         formula_display="Record conductivity at 25°C.",
         inputs=[InputField("conductivity", "Conductivity at 25°C", "µs/cm")],
@@ -407,7 +407,7 @@ TEST_CATALOG: dict[str, LabTest] = {
     "total_hardness": LabTest(
         key="total_hardness",
         name="Total Hardness as CaCO₃",
-        method="IS 3025 : Part 21",
+        method="IS 3025: Part 21",
         unit="mg/L",
         formula_display="Hardness (mg/L) as CaCO₃ = A × B × 1000 / ml of sample",
         inputs=[
@@ -421,7 +421,7 @@ TEST_CATALOG: dict[str, LabTest] = {
     "calcium_ca": LabTest(
         key="calcium_ca",
         name="Calcium as Ca",
-        method="IS 3025 : Part 40",
+        method="IS 3025: Part 40",
         unit="mg/L",
         formula_display="Calcium (mg/L) as Ca = A × B × 1000 / ml of sample",
         inputs=[
@@ -435,7 +435,7 @@ TEST_CATALOG: dict[str, LabTest] = {
     "calcium_caco3": LabTest(
         key="calcium_caco3",
         name="Calcium as CaCO₃",
-        method="IS 3025 : Part 40",
+        method="IS 3025: Part 40",
         unit="mg/L",
         formula_display="Calcium (mg/L) as CaCO₃ = A × C × 1000 / ml of sample",
         inputs=[
@@ -449,7 +449,7 @@ TEST_CATALOG: dict[str, LabTest] = {
     "magnesium": LabTest(
         key="magnesium",
         name="Magnesium as Mg",
-        method="IS 3025 : Part 46",
+        method="IS 3025: Part 46",
         unit="mg/L",
         formula_display="Mg (mg/L) = (Total Hardness as CaCO₃ - Calcium as CaCO₃) × 0.243",
         inputs=[
@@ -462,7 +462,7 @@ TEST_CATALOG: dict[str, LabTest] = {
     "odor": LabTest(
         key="odor",
         name="Odor",
-        method="IS 3025 : Part 5",
+        method="IS 3025: Part 5",
         unit="",
         formula_display="Record observed odour (text).",
         inputs=[InputField("odor_obs", "Odour observation", "", True, "text")],
@@ -472,7 +472,7 @@ TEST_CATALOG: dict[str, LabTest] = {
     "turbidity": LabTest(
         key="turbidity",
         name="Turbidity",
-        method="IS 3025 : Part 10",
+        method="IS 3025: Part 10",
         unit="NTU",
         formula_display="Record turbidity (NTU).",
         inputs=[InputField("turbidity", "Turbidity", "NTU")],

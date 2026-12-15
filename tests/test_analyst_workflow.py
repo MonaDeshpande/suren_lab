@@ -541,7 +541,7 @@ def test_water_protocol_parameters_and_micro_final_page(
             sample, header, results
         )
         text = _docx_text(docx_bytes)
-        assert "OBSERVATION TABLE" in text.upper()
+        assert "RESULT TABLE" in text.upper()
         assert custom_ecoli_proc not in text
         assert "7.320" in text or "7.32" in text
         require_pdf(pdf_bytes, pdf_err, "Protocol")

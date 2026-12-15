@@ -265,6 +265,14 @@ def _fill_appearance_worksheet_block(
     for table in doc.tables:
         if not _is_appearance_only_table(table):
             continue
+        row = table.rows[0]
+        if (
+            len(row.cells) >= 2
+            and row.cells[0]._tc is not row.cells[1]._tc
+            and "appearance" in (_cell_text(row.cells[0]) or "").lower()
+        ):
+            _set_cell(row.cells[1], text)
+            return
         cell = table.rows[0].cells[0]
         for paragraph in cell.paragraphs:
             _clear_paragraph_numbering(paragraph)
@@ -918,11 +926,13 @@ def _restore_water_chlorides_hardness_formula_descriptions(
     *,
     denominator_text: str,
     denominator_paragraph_index: int,
+    formula_rows: tuple[int, ...] = (4, 5),
 ) -> None:
-    _copy_water_formula_description_cells_from_reference(table, ref_table, (4, 5))
-    if len(table.rows) <= 5:
+    _copy_water_formula_description_cells_from_reference(table, ref_table, formula_rows)
+    last = formula_rows[-1]
+    if len(table.rows) <= last:
         return
-    row = table.rows[5]
+    row = table.rows[last]
     desc_col = _water_formula_description_col(row)
     if desc_col >= len(row.cells):
         return
@@ -950,8 +960,9 @@ def _restore_water_formula_description_layouts_in_doc(
         _restore_water_chlorides_hardness_formula_descriptions(
             doc.tables[WATER_REF_TABLE_CHLORIDES],
             ref.tables[WATER_REF_TABLE_CHLORIDES],
-            denominator_text="V3",
+            denominator_text="V",
             denominator_paragraph_index=1,
+            formula_rows=WATER_CHLORIDE_FORMULA_ROW_INDICES,
         )
     for key, table_idx, row_indices, _denom_idx in WATER_REFERENCE_FRACTION_ROWS:
         if key not in by_key:

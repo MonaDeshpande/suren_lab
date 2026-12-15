@@ -171,10 +171,16 @@ def _fill_water_compact_identity_table(
     sample: SampleRecord,
     header: ProtocolHeader,
 ) -> None:
-    """Fill the 2×6 page-1 identity block in Water protocol 2025.docx."""
+    """Fill page-1 sample values. The 15 Dec sheet is 2×6: values sit in columns 1 and 4."""
     if len(table.rows) < 2 or len(table.rows[0].cells) < 4:
         return
     r0, r1 = table.rows[0], table.rows[1]
+    if len(r0.cells) >= 6 and len(r1.cells) >= 6:
+        _set_cell(r0.cells[1], sample.sample_name or "")
+        _set_cell(r0.cells[4], _fmt_date(header.sample_received_on))
+        _set_cell(r1.cells[1], sample.lab_code or sample.sample_code or "")
+        _set_cell(r1.cells[4], _analysis_date_display(header))
+        return
     _set_cell(r0.cells[0], "Sample Name:")
     _set_cell(r0.cells[1], sample.sample_name or "")
     if len(r0.cells) > 3:

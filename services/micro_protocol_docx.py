@@ -10,6 +10,7 @@ post-fill layout (width sync, keep-together, footer signatures) for stable PDFs.
 from __future__ import annotations
 
 import io
+from copy import deepcopy
 from datetime import date
 from typing import Optional
 
@@ -458,6 +459,34 @@ def _normalize_micro_protocol_tables(doc: Document) -> None:
         _apply_table_borders(table)
 
 
+def _copy_default_footer_signatures_to_first_page(doc: Document) -> None:
+    """First-page footer keeps Prepared/Reviewed; Analyzed By lives on the default footer."""
+    for section in doc.sections:
+        if not section.different_first_page_header_footer:
+            continue
+        source = []
+        for para in section.footer.paragraphs:
+            text = (para.text or "").strip().lower()
+            if text.startswith("analyzed by") or text.startswith("analysed by"):
+                source = [para._p]
+                nxt = para._p.getnext()
+                while nxt is not None and nxt.tag == qn("w:p") and len(source) < 3:
+                    source.append(nxt)
+                    nxt = nxt.getnext()
+                break
+        if len(source) < 3:
+            continue
+        first = section.first_page_footer
+        if any(
+            (para.text or "").strip().lower().startswith("analyzed by")
+            or (para.text or "").strip().lower().startswith("analysed by")
+            for para in first.paragraphs
+        ):
+            continue
+        for para_xml in source:
+            first._element.append(deepcopy(para_xml))
+
+
 def fill_micro_protocol_docx_bytes(
     sample: SampleRecord,
     header: ProtocolHeader,
@@ -498,6 +527,7 @@ def fill_micro_protocol_docx_bytes(
     analyst = (generated_by or "").strip() or _protocol_micro_analyst(
         sample, header
     )
+    _copy_default_footer_signatures_to_first_page(doc)
     _fill_water_footer_signature_blocks(doc, analyst=analyst)
     _place_micro_analyzed_by_above_prepared(doc)
     _move_disclaimer_under_results(doc)

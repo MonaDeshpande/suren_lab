@@ -21,22 +21,27 @@ WORKSHEET_RESULT_CELLS: dict[str, tuple[int, int, int]] = {
     "added_color": (12, 1, 1),
 }
 
+# Body order in Water protocol updated_15_DEC_26.docx.
+# Micro is not embedded; it is appended from MICRO(Water).docx.
 WATER_REF_TABLE_SAMPLE = 0
 WATER_REF_TABLE_SUMMARY = 1
-WATER_REF_TABLE_PHYSICAL = 2
-WATER_REF_TABLE_TDS = 3
+WATER_REF_TABLE_SIGNATURE = 2
+WATER_REF_TABLE_APPEARANCE = 3
+WATER_REF_TABLE_PHYSICAL = 4
+WATER_REF_TABLE_TDS = 5
 WATER_TDS_FORMULA_ROW_INDICES = (4, 5)
-WATER_REF_TABLE_CHLORIDES = 4
-WATER_REF_TABLE_ALKALINITY = 5
-WATER_REF_TABLE_MAGNESIUM = 6
+WATER_REF_TABLE_CHLORIDES = 6
+WATER_CHLORIDE_FORMULA_ROW_INDICES = (5, 6)
 WATER_REF_TABLE_HARDNESS = 7
 WATER_REF_TABLE_CALCIUM = 8
-WATER_REF_MICRO_METADATA_INDEX = 9
-WATER_REF_MICRO_OBSERVATION_INDEX = 10
+WATER_REF_TABLE_MAGNESIUM = 9
+WATER_REF_TABLE_ALKALINITY = 10
+WATER_REF_MICRO_METADATA_INDEX = 99
+WATER_REF_MICRO_OBSERVATION_INDEX = 99
 
 WATER_WORKSHEET_FORMULAS: dict[str, tuple[int, list[int]]] = {
     "tds": (WATER_REF_TABLE_TDS, [4, 5]),
-    "chlorides": (WATER_REF_TABLE_CHLORIDES, [4, 5]),
+    "chlorides": (WATER_REF_TABLE_CHLORIDES, list(WATER_CHLORIDE_FORMULA_ROW_INDICES)),
     "total_alkalinity": (WATER_REF_TABLE_ALKALINITY, [4, 5]),
     "magnesium": (WATER_REF_TABLE_MAGNESIUM, [1]),
     "total_hardness": (WATER_REF_TABLE_HARDNESS, [4, 5]),
@@ -50,7 +55,10 @@ WATER_WORKSHEET_READINGS: dict[str, tuple[int, list[tuple[int, str]]]] = {
     "ph": (WATER_REF_TABLE_PHYSICAL, [(3, "ph_value")]),
     "conductivity": (WATER_REF_TABLE_PHYSICAL, [(4, "conductivity")]),
     "tds": (WATER_REF_TABLE_TDS, [(1, "w"), (2, "w1"), (3, "w2")]),
-    "chlorides": (WATER_REF_TABLE_CHLORIDES, [(1, "v3"), (3, "n")]),
+    "chlorides": (
+        WATER_REF_TABLE_CHLORIDES,
+        [(1, "v3"), (2, "v1"), (3, "v2"), (4, "n")],
+    ),
     "total_alkalinity": (WATER_REF_TABLE_ALKALINITY, [(1, "v"), (2, "a"), (3, "n")]),
     "total_hardness": (WATER_REF_TABLE_HARDNESS, [(1, "volume"), (2, "a"), (3, "b")]),
     "calcium_ca": (WATER_REF_TABLE_CALCIUM, [(1, "volume"), (2, "a"), (3, "b")]),

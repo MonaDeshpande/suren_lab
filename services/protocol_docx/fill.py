@@ -482,7 +482,7 @@ def fill_protocol_docx_bytes(
     """
     Produce a filled protocol .docx for download.
 
-    Water: reference/Water protocol 2025.docx + value fill + _finalize_water_protocol_doc.
+    Water: reference/Water protocol updated_15_DEC_26.docx + value fill + _finalize_water_protocol_doc.
     Food/nutrition use the food layout builder below.
     PDF: generate_protocol_documents() in services/protocol_pdf.py.
     """

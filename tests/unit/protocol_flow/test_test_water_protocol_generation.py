@@ -271,7 +271,7 @@ class TestWaterProtocolGeneration:
         out = fill_protocol_docx_bytes(sample, _header(), results)
         doc = Document(io.BytesIO(out))
         full_text = _full_document_text(doc)
-        assert "OBSERVATION TABLE" in full_text
+        assert "Result Table" in full_text
         assert "FSSAI 15.025" in full_text
         assert "CCA plate" in full_text
         assert "Coliform are Present in 100 ml" in full_text
@@ -819,7 +819,8 @@ class TestWaterProtocolGeneration:
         full_text = _full_document_text(doc)
         assert "FSSAI 15.025" not in full_text
         assert "CCA plate" not in full_text
-        assert "OBSERVATION TABLE" in full_text
+        assert "Result Table" in full_text
+        assert "Other Tests" in full_text
 
     def test_chemical_protocol_omits_micro_page_when_sample_has_micro_tests(self):
         sample = _sample(
@@ -859,7 +860,8 @@ class TestWaterProtocolGeneration:
         full_text = _full_document_text(doc)
         assert "FSSAI 15.025" not in full_text
         assert "CCA plate" not in full_text
-        assert "OBSERVATION TABLE" in full_text
+        assert "Result Table" in full_text
+        assert "Other Tests" in full_text
 
     def test_water_micro_section_margins_match_micro_reference(self):
         from services.protocols.test_catalog import default_water_micro_procedure
@@ -893,10 +895,8 @@ class TestWaterProtocolGeneration:
         assert section.left_margin == ref_sec.left_margin
         assert section.right_margin == ref_sec.right_margin
 
-    def test_water_footer_director_signature_image(self):
+    def test_water_footer_uses_reference_approval_line(self):
         import warnings
-
-        from docx.oxml.ns import qn
 
         sample = _sample(category=CATEGORY_WATER, tests_json=json.dumps(["ph"]))
         with warnings.catch_warnings(record=True) as caught:
@@ -904,45 +904,18 @@ class TestWaterProtocolGeneration:
             out = fill_protocol_docx_bytes(sample, _header(), [])
         assert not any("Duplicate name" in str(item.message) for item in caught)
         doc = Document(io.BytesIO(out))
-        footer_text = ""
-        director_cell = None
-        director_footer = None
+        footer_xml = ""
         for section in doc.sections:
             footers = [section.footer]
             if section.different_first_page_header_footer:
                 footers.append(section.first_page_footer)
             for footer in footers:
-                for table in footer.tables:
-                    for row in table.rows:
-                        for cell in row.cells:
-                            footer_text += "\n" + (cell.text or "")
-                            lower = (cell.text or "").lower()
-                            if "surendra" in lower or "nashik" in lower:
-                                director_cell = cell
-                                director_footer = footer
-        assert "Reviewed" in footer_text and "Approved" in footer_text
-        assert "Surendra" in footer_text
-        assert director_cell is not None
-        blips = director_cell._element.findall(".//" + qn("a:blip"))
-        assert blips
-        embed = blips[0].get(qn("r:embed"))
-        image_part = director_footer.part.related_parts[embed]
-        assert image_part.blob
-        assert str(image_part.partname).startswith("/word/media/")
-        extent = director_cell._element.findall(".//" + qn("wp:extent"))
-        assert extent
-        cx = int(extent[0].get("cx"))
-        cy = int(extent[0].get("cy"))
-        assert cx == 1_807_846
-        signature_para = next(
-            para
-            for para in director_cell.paragraphs
-            if para._p.findall(".//" + qn("w:drawing"))
-        )
-        spacing = signature_para._p.find(qn("w:pPr")).find(qn("w:spacing"))
-        assert spacing is not None
-        assert spacing.get(qn("w:lineRule")) == "atLeast"
-        assert int(spacing.get(qn("w:line"))) * 635 >= cy
+                footer_xml += footer._element.xml
+        lower = footer_xml.lower()
+        assert "prepared by" in lower
+        assert "approved by" in lower
+        assert "director" in lower
+        assert "page" in lower
 
     def test_water_tables_match_header_width(self):
         sample = _sample(
@@ -1003,18 +976,21 @@ class TestWaterProtocolGeneration:
 
         chlor = doc.tables[WATER_REF_TABLE_CHLORIDES]
         hard = doc.tables[WATER_REF_TABLE_HARDNESS]
-        chlor_cell = chlor.rows[5].cells[_description_col(chlor.rows[5])]
+        chlor_cell = chlor.rows[6].cells[_description_col(chlor.rows[6])]
         hard_cell = hard.rows[5].cells[_description_col(hard.rows[5])]
-        v3_para = next(
+        volume_para = next(
             para
             for para in chlor_cell.paragraphs
-            if (para.text or "").strip() == "V3"
+            if (para.text or "").strip() == "V"
         )
         assert any(
             (para.text or "").strip() == "ml of sample" for para in hard_cell.paragraphs
         )
-        assert "184.30" in _cell_text(chlor.rows[5].cells[2])
-        jc = v3_para._p.pPr.find(qn("w:jc"))
+        assert "184.30" in _cell_text(chlor.rows[6].cells[2])
+        assert "50" in _cell_text(chlor.rows[1].cells[2])
+        assert "26" in _cell_text(chlor.rows[2].cells[2])
+        assert "0" in _cell_text(chlor.rows[3].cells[2])
+        jc = volume_para._p.pPr.find(qn("w:jc"))
         assert jc is not None and jc.get(qn("w:val")) == "center"
 
     def test_water_whole_worksheet_keep_together(self):
@@ -1055,18 +1031,7 @@ class TestWaterProtocolGeneration:
         assert "Blue color colonies" in proc
         assert "\n" in proc
 
-    def test_water_footer_signature_right_column_stable(self):
-        from services.protocol_docx import (
-            _signature_right_column_start,
-            _water_footer_signature_reference_lines,
-        )
-
-        ref0, ref1, ref2 = _water_footer_signature_reference_lines(
-            use_first_page=False
-        )
-        assert ref0 and ref1 and ref2
-        assert _signature_right_column_start(ref0) > 0
-
+    def test_water_body_signature_keeps_checked_by(self):
         sample = _sample(category=CATEGORY_WATER, tests_json=json.dumps(["ph"]))
         results = [
             TestResultRow(
@@ -1086,27 +1051,18 @@ class TestWaterProtocolGeneration:
             generated_by="Very Long Chemical Analyst Name",
         )
         doc = Document(io.BytesIO(out))
-        footer = doc.sections[0].footer
-        block: list = []
-        for para in footer.paragraphs:
-            text = para.text or ""
-            lower = text.strip().lower()
-            if not lower:
-                continue
-            if (
-                lower.startswith("analyzed by")
-                or lower.startswith("name")
-                or "dated" in lower
-            ):
-                block.append(para)
-        assert len(block) >= 3
-        assert "Checked By:" in block[0].text
-        assert "\tChecked By:" in block[0].text
-        assert "Technical Manager:" in block[1].text
-        assert "\tTechnical Manager:" in block[1].text
-        assert "Very Long Chemical Analyst Name" in block[1].text
-        assert block[1].text.index("Technical Manager:") > block[1].text.index("\t")
-        assert "Dated signature" in block[2].text
+        signature = next(
+            table
+            for table in doc.tables
+            if table.rows
+            and "signature" in _cell_text(table.rows[0].cells[0]).lower()
+            and "analyzed by" in _cell_text(table.rows[1].cells[0]).lower()
+        )
+        left = _cell_text(signature.rows[1].cells[0])
+        right = _cell_text(signature.rows[1].cells[1])
+        assert "Very Long Chemical Analyst Name" in left
+        assert "Checked By" in right
+        assert "TM / Deputy TM" in right
 
     def test_water_micro_e_coli_procedure_multiline_in_doc(self):
         from services.protocols.test_catalog import default_water_micro_procedure

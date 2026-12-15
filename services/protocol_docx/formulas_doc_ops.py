@@ -972,6 +972,10 @@ def _footer_has_water_protocol_table(footer) -> bool:
         if _is_water_protocol_footer_table(table):
             return True
     return False
+def _footer_has_water_textbox_approval(footer) -> bool:
+    """15 Dec sheet: Prepared by / Approved by live in a footer text box."""
+    xml = (footer._element.xml or "").lower()
+    return "prepared by" in xml and "approved by" in xml
 def _clone_water_footer_part(footer, ref_footer_el, ref_footer_part) -> None:
     footer.is_linked_to_previous = False
     ftr_el = footer._element
@@ -1007,10 +1011,15 @@ def _clone_water_footer_into_section(section) -> None:
                 ref_sec.footer.part,
             )
 def _section_water_footers_complete(section) -> bool:
-    if not _footer_has_water_protocol_table(section.footer):
+    def _part_complete(footer) -> bool:
+        return _footer_has_water_protocol_table(
+            footer
+        ) or _footer_has_water_textbox_approval(footer)
+
+    if not _part_complete(section.footer):
         return False
     if section.different_first_page_header_footer:
-        if not _footer_has_water_protocol_table(section.first_page_footer):
+        if not _part_complete(section.first_page_footer):
             return False
     return True
 def _ensure_water_protocol_footers(doc: Document) -> None:

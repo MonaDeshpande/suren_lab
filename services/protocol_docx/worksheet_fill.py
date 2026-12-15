@@ -740,9 +740,13 @@ def _remove_orphan_breaks_before_end_blocks(doc: Document) -> None:
                 if parent is not None:
                     parent.remove(child)
 def _fill_water_chloride_readings(table, res: TestResultRow) -> None:
-    """Chlorides worksheet row 2 holds V1 and V2 burette readings (one per line)."""
+    """Legacy sheets stack V1 and V2 on one row. The 15 Dec sheet gives each its own row."""
     if len(table.rows) < 3:
         return
+    if len(table.rows) > 3:
+        blank_desc = _cell_text(table.rows[3].cells[1] if len(table.rows[3].cells) > 1 else table.rows[3].cells[0])
+        if "blank" in blank_desc.lower():
+            return
     row = table.rows[2]
     reading_col = _water_worksheet_reading_col(row)
     if len(row.cells) <= reading_col:
