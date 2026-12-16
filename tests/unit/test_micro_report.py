@@ -251,6 +251,17 @@ def test_fill_micro_report_docx():
     assert "Date / time" not in body_text
     _assert_compact_spacing(doc)
     _assert_customer_results_table_gap(doc)
+    _assert_signature_gap(doc)
+
+
+def _row_after_label(doc: Document, label: str) -> str:
+    target = " ".join(label.split()).casefold().rstrip(".")
+    rows = doc.tables[0].rows
+    for index, row in enumerate(rows):
+        text = " ".join((row.cells[0].text or "").split()).casefold().rstrip(".")
+        if text == target and index + 1 < len(rows):
+            return (rows[index + 1].cells[0].text or "").strip()
+    raise AssertionError(f"row after label not found: {label}")
 
 
 def _metadata_value(doc: Document, label: str) -> str:
@@ -288,18 +299,31 @@ def test_micro_resolve_keeps_reception_parameters():
     assert parameters_display != tests_to_perform
 
 
-def test_micro_tests_processed_uses_reception_or_reviewer_text():
+def test_micro_tests_processed_uses_customer_request_or_reviewer_text():
     sample = _sample(sample_name="Paneer Gravy", parameters="FSSAI + Sugar")
     docx_bytes = fill_micro_test_report_docx_bytes(sample, _header(), [])
     doc = Document(__import__("io").BytesIO(docx_bytes))
-    assert _metadata_value(doc, "Tests processed") == "FSSAI + Sugar"
+    assert _metadata_value(doc, "Tests processed") == "As per customer request"
     assert _metadata_value(doc, "Customer Sample ID") == "Paneer Gravy"
+    assert _row_after_label(doc, "Tests processed").casefold().startswith("appearance")
 
     opts = MicroReportFillOptions(tests_processed="Custom panel")
     docx_bytes = fill_micro_test_report_docx_bytes(sample, _header(), [], opts=opts)
     doc = Document(__import__("io").BytesIO(docx_bytes))
     assert _metadata_value(doc, "Tests processed") == "Custom panel"
     assert _metadata_value(doc, "Customer Sample ID") == "Paneer Gravy"
+    assert _row_after_label(doc, "Tests processed").casefold().startswith("appearance")
+    assert _metadata_value(doc, "Sample Drawn By") == "Customer"
+    assert _metadata_value(doc, "Sampling Done by") == "--"
+
+    opts = MicroReportFillOptions(
+        tests_processed="Custom panel",
+        customer_request="As per FSSAI",
+    )
+    docx_bytes = fill_micro_test_report_docx_bytes(sample, _header(), [], opts=opts)
+    doc = Document(__import__("io").BytesIO(docx_bytes))
+    assert _metadata_value(doc, "Tests processed") == "Custom panel"
+    assert _row_after_label(doc, "Tests processed").casefold() != "as per fssai"
 
 
 def test_micro_customer_sample_id_is_sample_name_not_test_list():
@@ -314,7 +338,8 @@ def test_micro_customer_sample_id_is_sample_name_not_test_list():
     docx_bytes = fill_micro_test_report_docx_bytes(sample, _header(), [])
     doc = Document(__import__("io").BytesIO(docx_bytes))
     assert _metadata_value(doc, "Customer Sample ID") == "Paneer Gravy"
-    assert "Total Plate Count" in _metadata_value(doc, "Tests processed")
+    assert _metadata_value(doc, "Tests processed") == "As per customer request"
+    assert "Total Plate Count" not in _metadata_value(doc, "Tests processed")
     assert _metadata_value(doc, "Customer Sample ID") != _metadata_value(
         doc, "Tests processed"
     )
@@ -354,6 +379,35 @@ def _assert_customer_results_table_gap(doc: Document) -> None:
     assert gap
     total = sum(int(_paragraph_spacing(paragraph, "line") or "0") for paragraph in gap)
     assert total >= 240
+
+
+def _paragraphs_between_results_and_signature(doc: Document) -> list:
+    """Empty body paragraphs between the results table and the signature line."""
+    elements = []
+    seen_tables = 0
+    collecting = False
+    for child in doc.element.body:
+        tag = child.tag.rsplit("}", 1)[-1]
+        if tag == "tbl":
+            seen_tables += 1
+            collecting = seen_tables >= 2
+            continue
+        if not collecting or tag != "p":
+            continue
+        texts = "".join(node.text or "" for node in child.findall(".//" + qn("w:t")))
+        if texts.strip():
+            break
+        elements.append(child)
+    by_element = {id(paragraph._element): paragraph for paragraph in doc.paragraphs}
+    return [by_element[id(element)] for element in elements]
+
+
+def _assert_signature_gap(doc: Document) -> None:
+    gap = _paragraphs_between_results_and_signature(doc)
+    assert len(gap) >= 1
+    for paragraph in gap:
+        assert _paragraph_spacing(paragraph, "line") == "240"
+        assert (_paragraph_spacing(paragraph, "lineRule") or "auto") == "auto"
 
 
 def test_micro_report_keeps_all_template_rows_and_grid():

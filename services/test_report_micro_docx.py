@@ -26,6 +26,7 @@ from services.docx_layout import (
     combine_docx_bytes,
     compact_single_page_document,
     delete_table_rows_range,
+    duplicate_table_row,
     fill_report_signature_block,
     finalize_docx_document,
     load_template,
@@ -93,6 +94,7 @@ class MicroReportFillOptions:
     sample_appearance: str = ""
     test_performance_date: str = ""
     tests_processed: str = ""
+    customer_request: str = ""
     generated_by: str = ""
     generated_at: str = ""
     authorized_signatory: str = ""
@@ -120,22 +122,18 @@ def _fmt_date(d: Optional[date]) -> str:
 
 
 def _sampling_done_by_lab(sample: SampleRecord) -> str:
-    if sample.sampling_by_lab is True:
-        return "Yes"
-    if sample.sampling_by_lab is False:
-        return "No"
-    return BLANK_FIELD
+    from services.sampling_labels import report_sampling_done_by
+
+    return report_sampling_done_by(sample.sampling_by_lab)
 
 
 def _sample_drawn_by(sample: SampleRecord) -> str:
-    named = (getattr(sample, "sample_drawn_by", "") or "").strip()
-    if named:
-        return named
-    if sample.sampling_by_lab is True:
-        return "Laboratory"
-    if sample.sampling_by_lab is False:
-        return "Customer"
-    return BLANK_FIELD
+    from services.sampling_labels import report_sample_drawn_by
+
+    return report_sample_drawn_by(
+        getattr(sample, "sample_drawn_by", ""),
+        sample.sampling_by_lab,
+    )
 
 
 def _default_report_no(sample: SampleRecord, *, with_logo: bool | None = None) -> str:
@@ -171,6 +169,7 @@ def _metadata_value_rows(
     name_address = "\n".join(p for p in name_addr_parts if p) or "----"
 
     from services.reviewer_report_defaults import default_customer_sample_id_for_report
+    from services.test_report_pdf import DEFAULT_TESTS_PROCESSED
 
     customer_sample_id = (
         (opts.customer_sample_id or "").strip()
@@ -208,6 +207,12 @@ def _metadata_value_rows(
             ),
             "Test Performance Date",
             perf_date,
+        ),
+        (
+            "Tests processed",
+            (opts.tests_processed or "").strip() or DEFAULT_TESTS_PROCESSED,
+            "",
+            "",
         ),
         ("Appearance", appearance, "Sample Quantity", sample.quantity or ""),
         (
@@ -291,6 +296,8 @@ def _fill_metadata_table(
     opts: MicroReportFillOptions,
 ) -> None:
     rows_data = _metadata_value_rows(sample, header, opts)
+    while len(table.rows) < len(rows_data):
+        duplicate_table_row(table, max(0, len(table.rows) - 1))
     for i, row_data in enumerate(rows_data):
         row = table.rows[i]
         if len(row_data) == 2:
@@ -472,9 +479,7 @@ def _strip_yellow_highlights(doc) -> None:
 
 
 def _sampling_done_by(sample: SampleRecord) -> str:
-    if sample.sampling_by_lab is True:
-        return "Laboratory"
-    return "Customer"
+    return _sampling_done_by_lab(sample)
 
 
 def _customised_values(
@@ -500,8 +505,6 @@ def _customised_values(
         or BLANK_FIELD
     )
     drawn = _sample_drawn_by(sample)
-    if drawn == BLANK_FIELD:
-        drawn = _sampling_done_by(sample)
     performance = (opts.test_performance_date or "").strip()
     if not performance:
         performance = format_analysis_date_range(
@@ -509,9 +512,9 @@ def _customised_values(
             header.date_of_analysis_to,
             legacy_single=header.date_of_analysis,
         )
-    tests_processed = (opts.tests_processed or "").strip() or (
-        sample.parameters or ""
-    ).strip()
+    from services.test_report_pdf import DEFAULT_TESTS_PROCESSED
+
+    tests_processed = (opts.tests_processed or "").strip() or DEFAULT_TESTS_PROCESSED
     ulr = generate_ulr_no(lab_code_for_ulr(sample.lab_code, sample.sample_code))
 
     return {
@@ -678,20 +681,56 @@ def _paragraph_elements_between_tables(doc, first: int = 0, second: int = 1) -> 
     return between
 
 
+def _blank_paragraphs_before_signature(doc) -> list:
+    """Empty body paragraphs between the results table and the signature line.
+
+    The customised template uses these full blank lines as the signature gap.
+    """
+    body = doc.element.body
+    seen_tables = 0
+    collecting = False
+    blanks: list = []
+    for child in body:
+        tag = child.tag.rsplit("}", 1)[-1]
+        if tag == "tbl":
+            seen_tables += 1
+            collecting = seen_tables >= 2
+            continue
+        if not collecting or tag != "p":
+            continue
+        texts = "".join(node.text or "" for node in child.findall(".//" + qn("w:t")))
+        if texts.strip():
+            break
+        blanks.append(child)
+    return blanks
+
+
 def _compact_micro_report_page(doc) -> None:
     """Pull the customised micro report onto one page.
 
     Content paragraphs stay single-spaced. The blank lines between the
     customer-details table and the results table collapse to one full line.
-    Other blank lines (signature, disclaimer) stay short so wrapped sample
-    text does not spill the last disclaimer lines onto a second page.
+    Blank lines between the results table and the signature stay one full
+    line each, matching the reference gap. Later blank lines (disclaimer)
+    stay short so wrapped sample text does not spill onto a second page.
     Header and footer are left unchanged.
     """
     gap_elements = _paragraph_elements_between_tables(doc)
+    signature_gap = _blank_paragraphs_before_signature(doc)
     gap_line_assigned = False
     for paragraph in doc.paragraphs:
         if (paragraph.text or "").strip():
             _set_compact_paragraph(paragraph)
+            continue
+        in_signature_gap = any(
+            paragraph._element is element for element in signature_gap
+        )
+        if in_signature_gap:
+            _set_compact_paragraph(
+                paragraph,
+                line=_ONE_LINE_TWIPS,
+                line_rule="auto",
+            )
             continue
         in_table_gap = any(paragraph._element is element for element in gap_elements)
         if in_table_gap and not gap_line_assigned:

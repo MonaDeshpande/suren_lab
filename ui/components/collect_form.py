@@ -782,11 +782,36 @@ def collect_form(
                                 key=f"f_storage_temperature_other_{sr_no}",
                                 disabled=locked,
                             )
-                        st.radio(
-                            "Sampling Done by Laboratory (optional)",
-                            options=["Not specified", "Yes", "No"],
-                            horizontal=True,
-                            key=f"f_sampling_choice_{sr_no}",
+                        drawn_key = f"f_sample_drawn_by_{sr_no}"
+                        drawn_current = sample_drawn_by_widget_value(
+                            str(st.session_state.get(drawn_key, "") or ""),
+                            None,
+                        )
+                        if (
+                            drawn_key in st.session_state
+                            and st.session_state.get(drawn_key) != drawn_current
+                        ):
+                            st.session_state[drawn_key] = drawn_current
+                        st.selectbox(
+                            "Sample Drawn by",
+                            options=sample_drawn_by_options(
+                                str(st.session_state.get(drawn_key, drawn_current) or "")
+                            ),
+                            key=drawn_key,
+                            disabled=locked,
+                        )
+                        done_key = f"f_sampling_done_by_{sr_no}"
+                        done_current = str(
+                            st.session_state.get(done_key, SAMPLING_DONE_BY_UNSPECIFIED)
+                            or SAMPLING_DONE_BY_UNSPECIFIED
+                        )
+                        done_options = sampling_done_by_options(done_current)
+                        if done_key in st.session_state and done_current not in done_options:
+                            st.session_state[done_key] = SAMPLING_DONE_BY_UNSPECIFIED
+                        st.selectbox(
+                            "Sampling done by",
+                            options=done_options,
+                            key=done_key,
                             disabled=locked,
                         )
                     with rd2:
@@ -844,11 +869,6 @@ def collect_form(
                             f"f_appearance_{sr_no}",
                             stored_appearance,
                             select_label="Appearance",
-                            disabled=locked,
-                        )
-                        st.text_input(
-                            "Sample Drawn by",
-                            key=f"f_sample_drawn_by_{sr_no}",
                             disabled=locked,
                         )
                         st.text_input(

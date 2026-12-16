@@ -76,6 +76,7 @@ from services.reviewer_report import (  # noqa: E402
     restore_protocol_results,
 )
 from services.test_report_pdf import (  # noqa: E402
+    DEFAULT_TESTS_PROCESSED,
     build_test_report_data,
     default_checked_by_analysts,
     suggest_test_report_filename,
@@ -511,6 +512,7 @@ def main() -> None:
             )
             set_widget_default("appearance", code, (header.appearance_text or "").strip())
             set_widget_default("testing_at", code, DEFAULT_TESTING_CONDUCTED_AT)
+            set_widget_default("tests_processed", code, DEFAULT_TESTS_PROCESSED)
             set_widget_default(
                 "ulr",
                 code,
@@ -565,6 +567,11 @@ def main() -> None:
             st.text_input("Testing conducted at", key=testing_at_key)
             st.text_input("Report No (Chemical page)", key=report_chem_key)
             st.text_input("Report No (Physical/Micro page)", key=report_micro_key)
+        st.text_input(
+            "Tests processed",
+            key=tests_key,
+            help="Printed on the final report (default: As per customer request).",
+        )
 
         specs_df = _prepare_specs(code)
         water_by_key = {
@@ -619,11 +626,7 @@ def main() -> None:
                 code,
                 default_customer_sample_id_for_report(selected),
             )
-            set_widget_default(
-                "tests_processed",
-                code,
-                (selected.parameters or "").strip(),
-            )
+            set_widget_default("tests_processed", code, DEFAULT_TESTS_PROCESSED)
             set_widget_default("auth_signatory", code, default_authorized_signatory(report_settings))
             set_widget_default("checked_by", code, default_checked_by_analysts(selected))
             by_key = {r.test_key: r for r in results}
@@ -675,12 +678,9 @@ def main() -> None:
         with m2:
             st.text_input("Report No", key=report_no_key)
         st.text_input(
-            "Tests processed (optional)",
+            "Tests processed",
             key=tests_key,
-            help=(
-                "Printed on the final report. Leave blank to use the Parameters "
-                "text from reception (for example FSSAI or FSSAI + Sugar)."
-            ),
+            help="Printed on the final report (default: As per customer request).",
         )
 
         specs_df = _prepare_specs(code)
@@ -722,7 +722,7 @@ def main() -> None:
             set_widget_default(
                 "condition", code, condition_saved_on_sample(selected.id)
             )
-            set_widget_default("tests_processed", code, preview.tests_processed)
+            set_widget_default("tests_processed", code, DEFAULT_TESTS_PROCESSED)
             set_widget_default("ulr", code, report_defaults["ulr"])
             set_widget_default("report_date", code, report_defaults["report_date"])
             set_widget_default("customer_addr", code, report_defaults["customer_addr"])

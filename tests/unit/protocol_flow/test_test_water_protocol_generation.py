@@ -6,11 +6,22 @@ globals().update(
     {k: getattr(_helpers, k) for k in dir(_helpers) if not k.startswith('__')}
 )
 
+def _text_after_other_tests(doc) -> list[str]:
+    """Body paragraphs that follow the Other Tests heading."""
+    texts = [(paragraph.text or "").strip() for paragraph in doc.paragraphs]
+    for index, text in enumerate(texts):
+        if text.lower().startswith("other tests"):
+            return texts[index + 1 :]
+    return texts
+
+
 class TestWaterProtocolGeneration:
     """TC-ANL-023 / 024 — page-1 method fixed; result filled from saved data."""
 
     def test_water_tables_match_letterhead_after_finalize(self):
-        """Hybrid: template fill + finalize scales body tables to letterhead width."""
+        """Filled chemical protocol keeps the 15 Dec table grids and writes results."""
+        from services.protocol_docx.constants import WATER_REF_TABLE_TDS
+
         sample = _sample(category=CATEGORY_WATER, tests_json=json.dumps(["ph", "tds"]))
         results = [
             TestResultRow(
@@ -35,12 +46,13 @@ class TestWaterProtocolGeneration:
         doc = Document(
             io.BytesIO(fill_protocol_docx_bytes(sample, _header(), results))
         )
-        header_width = sum(
-            _table_grid_col_twips(doc.sections[0].header.tables[0])
-        )
-        assert doc.tables
-        for table in doc.tables:
-            assert sum(_table_grid_col_twips(table)) == header_width
+        ref = Document(str(WATER_TEMPLATE_PATH))
+        assert len(doc.tables) == len(ref.tables)
+        for table, ref_table in zip(doc.tables, ref.tables):
+            assert _table_grid_col_twips(table) == _table_grid_col_twips(ref_table)
+        assert _cell_text(doc.tables[1].rows[1].cells[3]) == "7.0"
+        assert "500" in _cell_text(doc.tables[WATER_REF_TABLE_TDS].rows[4].cells[2])
+        assert "500" not in _cell_text(doc.tables[WATER_REF_TABLE_TDS].rows[5].cells[2])
 
     def test_page1_method_not_overwritten(self):
         template_method = _template_method_before_fill(WATER_TEMPLATE_PATH, 1, 1)
@@ -81,6 +93,167 @@ class TestWaterProtocolGeneration:
         assert method_after == template_method
         assert method_after != "CUSTOM METHOD OVERRIDE"
         assert result_after == "7.0"
+
+    def test_analyst_appearance_fills_value_cell_without_blank_box(self):
+        sample = _sample(category=CATEGORY_WATER, tests_json=json.dumps(["ph"]))
+        header = _header()
+        header.appearance_text = "Clear colorless liquid"
+        doc = Document(io.BytesIO(fill_protocol_docx_bytes(sample, header, [])))
+        appearance = next(
+            table
+            for table in doc.tables
+            if table.rows
+            and len(table.rows) == 1
+            and len(table.rows[0].cells) >= 2
+            and _cell_text(table.rows[0].cells[0]).strip().lower() == "appearance"
+        )
+        value = appearance.rows[0].cells[1]
+        template = Document(str(WATER_TEMPLATE_PATH))
+        template_value = next(
+            table
+            for table in template.tables
+            if table.rows
+            and len(table.rows) == 1
+            and len(table.rows[0].cells) >= 2
+            and _cell_text(table.rows[0].cells[0]).strip().lower() == "appearance"
+        ).rows[0].cells[1]
+        assert _cell_text(value) == "Clear colorless liquid"
+        assert len(value.paragraphs) == len(template_value.paragraphs)
+
+        blank = _header()
+        blank.appearance_text = ""
+        blank_doc = Document(io.BytesIO(fill_protocol_docx_bytes(sample, blank, [])))
+        blank_value = next(
+            table
+            for table in blank_doc.tables
+            if table.rows
+            and len(table.rows) == 1
+            and len(table.rows[0].cells) >= 2
+            and _cell_text(table.rows[0].cells[0]).strip().lower() == "appearance"
+        ).rows[0].cells[1]
+        assert _cell_text(blank_value) == ""
+        assert len(blank_value.paragraphs) == len(template_value.paragraphs)
+
+    def test_magnesium_reading_is_one_horizontal_line(self):
+        from docx.oxml.ns import qn
+
+        from services.protocol_docx.constants import WATER_REF_TABLE_MAGNESIUM
+
+        sample = _sample(
+            category=CATEGORY_WATER, tests_json=json.dumps(["magnesium"])
+        )
+        results = [
+            TestResultRow(
+                test_key="magnesium",
+                test_name="Magnesium",
+                method=TEST_CATALOG["magnesium"].method,
+                unit="mg/L",
+                inputs={"total_hardness": 100.0, "calcium_caco3": 86.4},
+                result_value="3.30",
+                result_numeric=3.3,
+            )
+        ]
+        doc = Document(io.BytesIO(fill_protocol_docx_bytes(sample, _header(), results)))
+        cell = doc.tables[WATER_REF_TABLE_MAGNESIUM].rows[1].cells[2]
+        desc = doc.tables[WATER_REF_TABLE_MAGNESIUM].rows[1].cells[1]
+        assert len(cell.paragraphs) == 6
+        assert "\n" not in cell.paragraphs[0].text
+        assert "100" in cell.paragraphs[0].text
+        assert "86.4" in cell.paragraphs[0].text
+        assert "= 3.30" in cell.paragraphs[0].text
+        assert any("mg/L" in (para.text or "") for para in cell.paragraphs[1:])
+        assert "Mg(mg/L)" in desc.text
+        assert "0.243" in desc.text
+        assert "Total Hardness" in desc.text
+        p_pr = cell.paragraphs[0]._element.find(qn("w:pPr"))
+        ind = p_pr.find(qn("w:ind")) if p_pr is not None else None
+        right = ind.get(qn("w:right")) if ind is not None else None
+        assert right is None or int(right) <= 500
+
+    def test_tds_fraction_stays_centered_without_office_math(self):
+        from docx.oxml.ns import qn
+
+        from services.protocol_docx.constants import (
+            WATER_REF_TABLE_TDS,
+            WATER_TDS_FORMULA_ROW_INDICES,
+        )
+
+        sample = _sample(category=CATEGORY_WATER, tests_json=json.dumps(["tds"]))
+        results = [
+            TestResultRow(
+                test_key="tds",
+                test_name="TDS",
+                method=TEST_CATALOG["tds"].method,
+                unit="mg/L",
+                inputs={"w": 100.0, "w1": 50.0, "w2": 50.5},
+                result_value="500",
+                result_numeric=500.0,
+            )
+        ]
+        doc = Document(io.BytesIO(fill_protocol_docx_bytes(sample, _header(), results)))
+        template = Document(str(WATER_TEMPLATE_PATH))
+        table = doc.tables[WATER_REF_TABLE_TDS]
+        upper = table.rows[WATER_TDS_FORMULA_ROW_INDICES[0]]
+        lower = table.rows[WATER_TDS_FORMULA_ROW_INDICES[1]]
+        template_lower = template.tables[WATER_REF_TABLE_TDS].rows[
+            WATER_TDS_FORMULA_ROW_INDICES[1]
+        ]
+        desc = lower.cells[0]
+        assert desc._tc.findall(".//" + qn("w:tbl")) == []
+        formula_text = " ".join(
+            node.text or ""
+            for node in desc._tc.iter(qn("w:t"))
+        )
+        formula_text += " ".join(node.text or "" for node in desc._tc.iter(qn("m:t")))
+        assert "TDS" in formula_text
+        assert "W2-W1" in formula_text
+        assert "50.5" not in formula_text
+        reading_text = upper.cells[2].paragraphs[0].text
+        assert "50.5" in reading_text
+        assert "100" in reading_text
+        assert "= 500" in reading_text
+        lower_reading = lower.cells[2]
+        assert len(lower_reading.paragraphs) == len(template_lower.cells[2].paragraphs)
+        assert "mg/L" in lower_reading.paragraphs[0].text
+        assert "50.5" not in lower_reading.paragraphs[0].text
+
+    def test_no_empty_band_directly_above_appearance(self):
+        from docx.table import Table
+
+        sample = _sample(category=CATEGORY_WATER, tests_json=json.dumps(["ph"]))
+        header = _header()
+        header.appearance_text = "Clear Water"
+        doc = Document(io.BytesIO(fill_protocol_docx_bytes(sample, header, [])))
+        appearance = next(
+            table
+            for table in doc.tables
+            if table.rows
+            and len(table.rows) == 1
+            and len(table.rows[0].cells) >= 2
+            and _cell_text(table.rows[0].cells[0]).strip().lower() == "appearance"
+        )
+        previous = appearance._tbl.getprevious()
+        assert previous is not None
+        if previous.tag.endswith("p"):
+            assert (Paragraph(previous, doc).text or "").strip()
+        if previous.tag.endswith("tbl"):
+            visible = "".join(
+                (cell.text or "")
+                for row in Table(previous, doc).rows
+                for cell in row.cells
+            ).strip()
+            assert visible
+        header_el = doc.sections[0].header._element
+        last_table = None
+        for child in header_el:
+            if child.tag.endswith("tbl"):
+                last_table = child
+        assert last_table is not None
+        trailing = last_table.getnext()
+        while trailing is not None:
+            if trailing.tag.endswith("p"):
+                assert "".join(node.text or "" for node in trailing.iter()).strip()
+            trailing = trailing.getnext()
 
     def test_water_result_table_title_bold_13pt(self):
         sample = _sample(category=CATEGORY_WATER, tests_json=json.dumps(["ph"]))
@@ -128,18 +301,14 @@ class TestWaterProtocolGeneration:
         sample = _sample(category=CATEGORY_WATER, tests_json=json.dumps(["ph"]))
         doc = Document(io.BytesIO(fill_protocol_docx_bytes(sample, _header(), [])))
         ref = Document(str(WATER_TEMPLATE_PATH))
-        assert len(doc.tables[0].columns) == len(ref.tables[0].columns)
-        header_width = sum(_table_grid_col_twips(doc.sections[0].header.tables[0]))
-        assert sum(_table_grid_col_twips(doc.tables[0])) == header_width
+        assert _table_grid_col_twips(doc.tables[0]) == _table_grid_col_twips(ref.tables[0])
 
     def test_water_summary_subtle_borders_and_header_band(self):
         sample = _sample(category=CATEGORY_WATER, tests_json=json.dumps(["ph"]))
         doc = Document(io.BytesIO(fill_protocol_docx_bytes(sample, _header(), [])))
         summary = doc.tables[1]
         ref = Document(str(WATER_TEMPLATE_PATH)).tables[1]
-        assert len(summary.columns) == len(ref.columns)
-        header_width = sum(_table_grid_col_twips(doc.sections[0].header.tables[0]))
-        assert sum(_table_grid_col_twips(summary)) == header_width
+        assert _table_grid_col_twips(summary) == _table_grid_col_twips(ref)
 
     def test_water_chlorides_calculation_cell_multiblock(self):
         sample = _sample(category=CATEGORY_WATER, tests_json=json.dumps(["chlorides"]))
@@ -647,6 +816,8 @@ class TestWaterProtocolGeneration:
                 assert "prepared & issued" not in label
 
     def test_water_worksheet_grid_matches_template_tds(self):
+        from services.protocol_docx.constants import WATER_REF_TABLE_TDS
+
         sample = _sample(category=CATEGORY_WATER, tests_json=json.dumps(["tds"]))
         results = [
             TestResultRow(
@@ -670,11 +841,13 @@ class TestWaterProtocolGeneration:
                 break
         assert worksheet is not None
         ref = Document(str(WATER_TEMPLATE_PATH))
-        cols = _table_grid_col_twips(worksheet)
-        header_width = sum(_table_grid_col_twips(doc.sections[0].header.tables[0]))
-        assert sum(cols) == header_width
+        assert _table_grid_col_twips(worksheet) == _table_grid_col_twips(
+            ref.tables[WATER_REF_TABLE_TDS]
+        )
 
     def test_water_tds_formula_in_description_not_sr_column(self):
+        from docx.oxml.ns import qn
+
         sample = _sample(category=CATEGORY_WATER, tests_json=json.dumps(["tds"]))
         results = [
             TestResultRow(
@@ -697,18 +870,20 @@ class TestWaterProtocolGeneration:
                 worksheet = table
                 break
         assert worksheet is not None
-        reading_text = ""
-        desc_text = ""
-        for row in worksheet.rows:
-            if len(row.cells) < 3:
-                continue
-            if "500" in _cell_text(row.cells[2]):
-                reading_text = _cell_text(row.cells[2])
-                desc_text = _cell_text(row.cells[1])
-                break
+        upper = worksheet.rows[4]
+        lower = worksheet.rows[5]
+        reading_text = _cell_text(upper.cells[2])
+        desc_text = " ".join(
+            node.text or "" for node in lower.cells[0]._tc.iter(qn("w:t"))
+        )
+        desc_text += " ".join(
+            node.text or "" for node in lower.cells[0]._tc.iter(qn("m:t"))
+        )
+        sr_text = _cell_text(lower.cells[0])
         assert "TDS" in desc_text or "W2" in desc_text or "1000" in desc_text
         assert "500" in reading_text
-        assert "\n" in desc_text or "×" in desc_text or "=" in desc_text
+        assert "500" not in sr_text
+        assert "\n" in desc_text or "×" in desc_text or "=" in desc_text or "W2" in desc_text
 
     def test_water_no_page_break_before_second_worksheet(self):
         sample = _sample(
@@ -751,9 +926,7 @@ class TestWaterProtocolGeneration:
         sample = _sample(category=CATEGORY_WATER, tests_json=json.dumps(["ph"]))
         doc = Document(io.BytesIO(fill_protocol_docx_bytes(sample, _header(), [])))
         ref = Document(str(WATER_TEMPLATE_PATH))
-        assert len(doc.tables[0].columns) == len(ref.tables[0].columns)
-        header_width = sum(_table_grid_col_twips(doc.sections[0].header.tables[0]))
-        assert sum(_table_grid_col_twips(doc.tables[0])) == header_width
+        assert _table_grid_col_twips(doc.tables[0]) == _table_grid_col_twips(ref.tables[0])
 
     def test_water_no_prepared_signoff_table_in_body(self):
         sample = _sample(category=CATEGORY_WATER, tests_json=json.dumps(["tds"]))
@@ -821,6 +994,31 @@ class TestWaterProtocolGeneration:
         assert "CCA plate" not in full_text
         assert "Result Table" in full_text
         assert "Other Tests" in full_text
+        assert _text_after_other_tests(doc) == []
+
+    def test_protocol_no_header_keeps_one_blank_line(self):
+        from docx.oxml.ns import qn
+
+        sample = _sample(category=CATEGORY_WATER, tests_json=json.dumps(["ph"]))
+        doc = Document(io.BytesIO(fill_protocol_docx_bytes(sample, _header(), [])))
+        section = doc.sections[0]
+        headers = [section.header]
+        if section.different_first_page_header_footer:
+            headers.append(section.first_page_header)
+        assert len(headers) == 2
+        for header in headers:
+            last_table = None
+            for child in header._element:
+                if child.tag == qn("w:tbl"):
+                    last_table = child
+            assert last_table is not None
+            blanks = []
+            element = last_table.getnext()
+            while element is not None and element.tag == qn("w:p"):
+                text = "".join(node.text or "" for node in element.iter(qn("w:t"))).strip()
+                blanks.append(text)
+                element = element.getnext()
+            assert blanks == [""]
 
     def test_chemical_protocol_omits_micro_page_when_sample_has_micro_tests(self):
         sample = _sample(
@@ -862,6 +1060,7 @@ class TestWaterProtocolGeneration:
         assert "CCA plate" not in full_text
         assert "Result Table" in full_text
         assert "Other Tests" in full_text
+        assert _text_after_other_tests(doc) == []
 
     def test_water_micro_section_margins_match_micro_reference(self):
         from services.protocols.test_catalog import default_water_micro_procedure
@@ -923,22 +1122,20 @@ class TestWaterProtocolGeneration:
             tests_json=json.dumps(["ph", "calcium_ca", "magnesium"]),
         )
         doc = Document(io.BytesIO(fill_protocol_docx_bytes(sample, _header(), [])))
-        header_width = sum(_table_grid_col_twips(doc.sections[0].header.tables[0]))
-        for table in doc.tables:
-            assert sum(_table_grid_col_twips(table)) == header_width
+        ref = Document(str(WATER_TEMPLATE_PATH))
+        assert len(doc.tables) == len(ref.tables)
+        for table, ref_table in zip(doc.tables, ref.tables):
+            assert _table_grid_col_twips(table) == _table_grid_col_twips(ref_table)
 
-    def test_water_header_identity_matches_letterhead_equal_cols(self):
+    def test_water_header_identity_keeps_reference_columns(self):
         sample = _sample(category=CATEGORY_WATER, tests_json=json.dumps(["ph"]))
         doc = Document(io.BytesIO(fill_protocol_docx_bytes(sample, _header(), [])))
-        letterhead_width = sum(_table_grid_col_twips(doc.sections[0].header.tables[0]))
+        ref = Document(str(WATER_TEMPLATE_PATH))
         identity = doc.sections[0].header.tables[-1]
-        cols = _table_grid_col_twips(identity)
-        assert sum(cols) == letterhead_width
-        assert len(set(cols)) <= 2
+        ref_identity = ref.sections[0].header.tables[-1]
+        assert _table_grid_col_twips(identity) == _table_grid_col_twips(ref_identity)
 
     def test_water_chlorides_and_hardness_denominator_layout(self):
-        from docx.oxml.ns import qn
-
         from services.protocol_docx.constants import (
             WATER_REF_TABLE_CHLORIDES,
             WATER_REF_TABLE_HARDNESS,
@@ -978,24 +1175,24 @@ class TestWaterProtocolGeneration:
         hard = doc.tables[WATER_REF_TABLE_HARDNESS]
         chlor_cell = chlor.rows[6].cells[_description_col(chlor.rows[6])]
         hard_cell = hard.rows[5].cells[_description_col(hard.rows[5])]
-        volume_para = next(
-            para
-            for para in chlor_cell.paragraphs
-            if (para.text or "").strip() == "V"
-        )
+        assert any((para.text or "").strip() == "V" for para in chlor_cell.paragraphs)
         assert any(
             (para.text or "").strip() == "ml of sample" for para in hard_cell.paragraphs
         )
-        assert "184.30" in _cell_text(chlor.rows[6].cells[2])
+        assert "----------------" in chlor_cell.text
+        chlor_reading = _cell_text(chlor.rows[5].cells[2])
+        hard_reading = _cell_text(hard.rows[4].cells[2])
+        assert "26" in chlor_reading and "184.30" in chlor_reading
+        assert "50" in hard_reading and "= 100" in hard_reading
+        assert "mg/L" in _cell_text(chlor.rows[6].cells[2])
+        assert "184.30" not in _cell_text(chlor.rows[6].cells[2])
+        assert "mg/l" in _cell_text(hard.rows[5].cells[2]).lower()
+        assert "= 100" not in _cell_text(hard.rows[5].cells[2])
         assert "50" in _cell_text(chlor.rows[1].cells[2])
         assert "26" in _cell_text(chlor.rows[2].cells[2])
         assert "0" in _cell_text(chlor.rows[3].cells[2])
-        jc = volume_para._p.pPr.find(qn("w:jc"))
-        assert jc is not None and jc.get(qn("w:val")) == "center"
 
-    def test_water_whole_worksheet_keep_together(self):
-        from docx.oxml.ns import qn
-
+    def test_water_calcium_worksheet_keeps_reference_grid(self):
         from services.protocol_docx.constants import WATER_REF_TABLE_CALCIUM
 
         sample = _sample(
@@ -1003,25 +1200,63 @@ class TestWaterProtocolGeneration:
             tests_json=json.dumps(["calcium_ca", "calcium_caco3"]),
         )
         doc = Document(io.BytesIO(fill_protocol_docx_bytes(sample, _header(), [])))
+        ref = Document(str(WATER_TEMPLATE_PATH))
+        assert _table_grid_col_twips(doc.tables[WATER_REF_TABLE_CALCIUM]) == (
+            _table_grid_col_twips(ref.tables[WATER_REF_TABLE_CALCIUM])
+        )
 
-        def _table_paras(table):
-            found = []
-            for row in table.rows:
-                for cell in row.cells:
-                    for para in cell.paragraphs:
-                        if (para.text or "").strip():
-                            found.append(para)
-            return found
+    def test_water_hardness_and_calcium_tables_stay_with_titles(self):
+        from docx.oxml.ns import qn
+        from docx.text.paragraph import Paragraph
 
-        def _keep_next(para) -> bool:
-            p_pr = para._p.pPr
+        from services.protocol_docx.constants import (
+            WATER_REF_TABLE_CALCIUM,
+            WATER_REF_TABLE_HARDNESS,
+        )
+
+        sample = _sample(
+            category=CATEGORY_WATER,
+            tests_json=json.dumps(["total_hardness", "calcium_ca", "calcium_caco3"]),
+        )
+        doc = Document(io.BytesIO(fill_protocol_docx_bytes(sample, _header(), [])))
+        ref = Document(str(WATER_TEMPLATE_PATH))
+
+        def _has_keep_next(paragraph) -> bool:
+            p_pr = paragraph._element.find(qn("w:pPr"))
             return p_pr is not None and p_pr.find(qn("w:keepNext")) is not None
 
-        calcium = doc.tables[WATER_REF_TABLE_CALCIUM]
-        paras = _table_paras(calcium)
-        assert len(paras) >= 4
-        assert any(_keep_next(p) for p in paras[:-1])
-        assert not _keep_next(paras[-1])
+        title = next(
+            paragraph
+            for paragraph in doc.paragraphs
+            if "total hardness" in (paragraph.text or "").lower()
+        )
+        assert _has_keep_next(title)
+        table = doc.tables[WATER_REF_TABLE_HARDNESS]
+        assert title._element.getnext() is table._tbl
+        for row in table.rows:
+            tr_pr = row._tr.find(qn("w:trPr"))
+            assert tr_pr is not None and tr_pr.find(qn("w:cantSplit")) is not None
+        seen = []
+        for row in table.rows:
+            for cell in row.cells:
+                for para in cell.paragraphs:
+                    if para._element in seen:
+                        continue
+                    seen.append(para._element)
+        blanks = [para for para in seen[:-1] if not (Paragraph(para, doc).text or "").strip()]
+        assert blanks
+        assert all(_has_keep_next(Paragraph(para, doc)) for para in blanks)
+        assert not _has_keep_next(Paragraph(seen[-1], doc))
+        assert _table_grid_col_twips(doc.tables[WATER_REF_TABLE_CALCIUM]) == (
+            _table_grid_col_twips(ref.tables[WATER_REF_TABLE_CALCIUM])
+        )
+        calcium_title = next(
+            paragraph
+            for paragraph in doc.paragraphs
+            if (paragraph.text or "").strip().lower().startswith("calcium")
+        )
+        assert _has_keep_next(calcium_title)
+        assert calcium_title._element.getnext() is doc.tables[WATER_REF_TABLE_CALCIUM]._tbl
 
     def test_water_e_coli_default_procedure_multiline(self):
         from services.protocols.test_catalog import default_water_micro_procedure

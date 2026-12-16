@@ -500,6 +500,57 @@ def test_second_page_copies_first_method_size_without_measuring(monkeypatch):
     assert "IS 1288:1959" in value.text
 
 
+def _value_beside(doc: Document, label: str) -> str:
+    want = " ".join(label.split()).casefold().rstrip(".")
+    for row in doc.tables[0].rows:
+        cells = row.cells
+        if len(cells) < 2:
+            continue
+        text = " ".join((cells[0].text or "").split()).casefold().rstrip(".")
+        if text == want and cells[1]._tc is not cells[0]._tc:
+            return (cells[1].text or "").strip()
+        if len(cells) >= 4:
+            text = " ".join((cells[2].text or "").split()).casefold().rstrip(".")
+            if text == want and cells[3]._tc is not cells[2]._tc:
+                return (cells[3].text or "").strip()
+    raise AssertionError(label)
+
+
+def _row_after(doc: Document, label: str) -> str:
+    want = " ".join(label.split()).casefold()
+    rows = doc.tables[0].rows
+    for index, row in enumerate(rows):
+        text = " ".join((row.cells[0].text or "").split()).casefold()
+        if text == want and index + 1 < len(rows):
+            return " ".join((rows[index + 1].cells[0].text or "").split()).casefold()
+    raise AssertionError(label)
+
+
+def test_food_sampling_and_tests_processed_cell():
+    docx_bytes = fill_food_test_report_docx_bytes(
+        _sample(sample_drawn_by="Customer", sampling_by_lab=True),
+        _header(),
+        _results(),
+    )
+    doc = Document(BytesIO(docx_bytes))
+    assert _value_beside(doc, "Sample Drawn By") == "Customer"
+    assert _value_beside(doc, "Sampling Done by") == "Laboratory Representative"
+    assert _value_beside(doc, "Tests processed") == "As per customer request"
+    assert _row_after(doc, "Tests processed") == "appearance"
+
+    docx_bytes = fill_food_test_report_docx_bytes(
+        _sample(),
+        _header(),
+        _results(),
+        tests_processed="As per FSSAI",
+    )
+    doc = Document(BytesIO(docx_bytes))
+    assert _value_beside(doc, "Tests processed") == "As per FSSAI"
+    assert _row_after(doc, "Tests processed") == "appearance"
+    assert _value_beside(doc, "Sample Drawn By") == "Customer"
+    assert _value_beside(doc, "Sampling Done by") == "--"
+
+
 def test_second_page_matches_first_when_first_page_fits(monkeypatch):
     calls = []
 

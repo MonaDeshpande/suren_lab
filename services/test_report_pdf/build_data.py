@@ -8,6 +8,7 @@ def build_test_report_data(
     row_filter: Optional[set[str]] = None,
     condition_of_sample: str | None = None,
     tests_processed: str | None = None,
+    customer_request: str | None = None,
     specification_by_test_name: dict[str, str] | None = None,
     with_logo: bool | None = None,
     ulr_no: str | None = None,
@@ -44,11 +45,13 @@ def build_test_report_data(
             name_addr_parts.append(sample.customer_address.strip())
         name_address = "\n".join(p for p in name_addr_parts if p)
 
-    if sample.sampling_by_lab is True:
-        sampling_done = "Laboratory"
-    else:
-        sampling_done = "Customer"
-    drawn_by = (getattr(sample, "sample_drawn_by", "") or "").strip() or sampling_done
+    from services.sampling_labels import report_sample_drawn_by, report_sampling_done_by
+
+    sampling_done = report_sampling_done_by(sample.sampling_by_lab)
+    drawn_by = report_sample_drawn_by(
+        getattr(sample, "sample_drawn_by", ""),
+        sample.sampling_by_lab,
+    )
 
     from services.samples import coalesce_report_field
 
@@ -179,6 +182,7 @@ def build_test_report_data(
             if tests_processed is not None
             else _default_tests_processed(sample, is_water=is_water)
         ),
+        customer_request=(customer_request or "").strip() or DEFAULT_TESTS_PROCESSED,
         sample_quantity=sample.quantity or "",
         appearance=(header.appearance_text or "").strip() if not is_water else "",
         date_of_sampling=sampling_on,

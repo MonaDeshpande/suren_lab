@@ -84,13 +84,6 @@ def _fill_worksheet_formulas(
             column_sets = column_sets[:1]
 
         ref_table = None
-        if is_water:
-            ref_doc = _water_reference_document()
-            if ref_doc is not None and t_idx < len(ref_doc.tables):
-                ref_table = ref_doc.tables[t_idx]
-                for ri in row_indices:
-                    if ref_table is not None:
-                        _replace_table_row_from_reference(table, ri, ref_table, ri)
 
         for work_inputs, result_value, reading_col in column_sets:
             worked = worked_formula_lines(
@@ -103,31 +96,19 @@ def _fill_worksheet_formulas(
             answer = _answer_from_value(result_value, unit)
 
             if is_water:
-                if not row_indices:
+                worked_line = (worked[0] if worked else "").strip()
+                number = (result_value or "").strip()
+                reading_text = worked_line or number
+                if not row_indices or not reading_text:
                     continue
-                final_ri = row_indices[-1]
-                if final_ri >= len(table.rows):
+                upper_ri = row_indices[0]
+                if upper_ri >= len(table.rows):
                     continue
-                worked_line = worked[0] if worked else ""
-                for ri in row_indices[:-1]:
-                    if ri < len(table.rows) and len(table.rows[ri].cells) > 2:
-                        _set_cell(table.rows[ri].cells[2], "")
-                _set_water_calculation_cell(
-                    table.rows[final_ri],
-                    worked_line,
-                    answer,
-                    unit,
-                    skip_sr_description_split=(
-                        test_key == "tds"
-                        and final_ri in WATER_TDS_FORMULA_ROW_INDICES
-                    ),
-                )
-                if test_key == "tds" and ref_table is not None:
-                    reading_text = _cell_text(table.rows[final_ri].cells[2]).strip()
-                    _restore_water_tds_formula_description_layout(
-                        table,
-                        ref_table,
-                        reading_text=reading_text,
+                row = table.rows[upper_ri]
+                reading_col_water = 2 if len(row.cells) > 2 else 1
+                if len(row.cells) > reading_col_water:
+                    _write_water_formula_reading(
+                        row.cells[reading_col_water], reading_text
                     )
                 continue
 
@@ -171,13 +152,8 @@ def _fill_worksheet_formulas(
                     _set_reading_cell(row, reading_col, reading_text)
 
         if is_water:
-            _apply_water_formula_row_layout(table, row_indices)
-            ref_doc = _water_reference_document()
-            ref_table = None
-            if ref_doc is not None and t_idx < len(ref_doc.tables):
-                ref_table = ref_doc.tables[t_idx]
-            _ensure_water_worksheet_table_grid(table, ref_table)
-        elif len(row_indices) > 1:
+            continue
+        if len(row_indices) > 1:
             _chain_formula_rows_together(table, row_indices)
 def _fill_jaggery_header_and_summary(
     tables,
@@ -526,9 +502,7 @@ def fill_protocol_docx_bytes(
     elif is_food and len(tables) >= 2:
         _rebuild_summary_table(tables[1], summary_rows)
 
-    if is_water:
-        _remove_orphan_page_break_paragraphs(doc, drop_stray_empty_between_tables=True)
-    elif is_food:
+    if is_food:
         _ensure_missing_worksheet_section_titles(doc, conducted)
         _promote_inline_worksheet_section_titles(doc, conducted)
         _prune_worksheet_tables(doc, FOOD_PRUNE_BLOCKS, conducted)
@@ -552,12 +526,14 @@ def fill_protocol_docx_bytes(
         if summary is not None:
             _rebuild_summary_table(summary, summary_rows)
     _fill_appearance_worksheet_block(doc, header, by_key)
-    _clean_bare_unit_placeholders(doc)
+    if not is_water:
+        _clean_bare_unit_placeholders(doc)
     if is_food_house_style:
         _apply_reference_page_margins(doc)
     if is_food_house_style:
         _normalize_food_worksheet_headers(doc, sample)
-    _keep_page1_block_together(doc)
+    if not is_water:
+        _keep_page1_block_together(doc)
     if not is_water:
         _ensure_observation_section_starts_page_2(doc)
     if is_food_house_style:
@@ -592,7 +568,8 @@ def fill_protocol_docx_bytes(
         _blank_director_approval(doc)
     if not is_water:
         _remove_existing_disclaimer_blocks(doc)
-    _remove_trailing_empty_paragraphs(doc)
+    if not is_water:
+        _remove_trailing_empty_paragraphs(doc)
     if not is_water:
         _remove_orphan_breaks_before_end_blocks(doc)
     if is_water:

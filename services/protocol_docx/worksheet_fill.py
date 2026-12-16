@@ -763,7 +763,7 @@ def _fill_water_chloride_readings(table, res: TestResultRow) -> None:
     if v2 is not None and str(v2).strip():
         parts.append(_format_reading_text(v2, "mL"))
     if parts:
-        _set_water_worksheet_reading_cell(row, reading_col, "\n".join(parts))
+        _write_water_reading_value(row.cells[reading_col], "\n".join(parts))
 def _fill_water_calcium_edta_standardization_readings(
     tables: list,
     by_key: dict[str, TestResultRow],
@@ -795,7 +795,7 @@ def _fill_water_calcium_edta_standardization_readings(
         if c_raw is not None and str(c_raw).strip():
             parts.append(_format_reading_text(c_raw, "mg"))
     if parts:
-        _set_water_worksheet_reading_cell(row, reading_col, "\n".join(parts))
+        _write_water_reading_value(row.cells[reading_col], "\n".join(parts))
 def _fill_nutrition_sugar_formula_row(
     row,
     by_key: dict[str, TestResultRow],

@@ -1,5 +1,10 @@
 """Protocol DOCX part 3 (defs only; loaded into shared namespace)."""
 
+def _protein_multiply_as_x(line: str) -> str:
+    """Show protein multiplication with the letter X, not * or ×."""
+    return re.sub(r"\s*[*×]\s*", " X ", line or "")
+
+
 def worked_formula_lines(
     test_key: str,
     inputs: dict[str, Any],
@@ -37,6 +42,8 @@ def worked_formula_lines(
                     prior_sources=prior_sources,
                     field_labels=field_labels,
                 )
+                if test_key == "protein" and line:
+                    line = _protein_multiply_as_x(line)
                 return [line] if line else []
 
         if test_key == "moisture":
@@ -284,7 +291,7 @@ def worked_formula_lines(
                 f"= {_fmt_num(nitrogen, 2)}"
             )
             protein_line = (
-                f"{_fmt_num(nitrogen, 2)} × {_fmt_num(n_factor)} "
+                f"{_fmt_num(nitrogen, 2)} X {_fmt_num(n_factor)} "
                 f"= {ans or _fmt_num(protein, 2)}"
             )
             return [nitrogen_line, protein_line]
@@ -1097,6 +1104,33 @@ def _ensure_water_protocol_section_headers(
                 header,
                 issued_to=issued_to,
             )
+        _drop_empty_paragraphs_after_header_tables(section.header)
+        if section.different_first_page_header_footer:
+            _drop_empty_paragraphs_after_header_tables(section.first_page_header)
+def _drop_empty_paragraphs_after_header_tables(section_header) -> None:
+    """Keep one blank line under Protocol No. Drop any further empty paragraphs."""
+    last_table = None
+    for child in section_header._element:
+        if child.tag == qn("w:tbl"):
+            last_table = child
+    if last_table is None:
+        return
+    element = last_table.getnext()
+    kept_blank = False
+    while element is not None:
+        nxt = element.getnext()
+        if element.tag == qn("w:p"):
+            text = "".join(node.text or "" for node in element.iter(qn("w:t"))).strip()
+            p_pr = element.find(qn("w:pPr"))
+            keeps_section = p_pr is not None and p_pr.find(qn("w:sectPr")) is not None
+            if not text and not keeps_section:
+                if kept_blank:
+                    parent = element.getparent()
+                    if parent is not None:
+                        parent.remove(element)
+                else:
+                    kept_blank = True
+        element = nxt
 def _ensure_water_micro_section_header(
     doc: Document,
     sample: SampleRecord,

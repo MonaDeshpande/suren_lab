@@ -453,10 +453,13 @@ def _fill_input_reading_cells(
     primary = primary_inputs(inputs)
     recalc = recalc_inputs(inputs)
     unit = _input_field_unit(test_key, input_key)
-    write = _set_water_worksheet_reading_cell if water else _set_reading_cell
     p_raw = primary.get(input_key)
     if p_raw is not None and str(p_raw).strip():
-        write(row, col, _format_reading_text(p_raw, unit))
+        text = _water_reading_display(row, col, p_raw, unit) if water else _format_reading_text(p_raw, unit)
+        if water:
+            _write_water_reading_value(row.cells[col], text)
+        else:
+            _set_reading_cell(row, col, text)
     r_raw = recalc.get(input_key)
     recalc_col = col + 1
     if (
@@ -464,7 +467,15 @@ def _fill_input_reading_cells(
         and str(r_raw).strip()
         and recalc_col < len(row.cells)
     ):
-        write(row, recalc_col, _format_reading_text(r_raw, unit))
+        text = (
+            _water_reading_display(row, recalc_col, r_raw, unit)
+            if water
+            else _format_reading_text(r_raw, unit)
+        )
+        if water:
+            _write_water_reading_value(row.cells[recalc_col], text)
+        else:
+            _set_reading_cell(row, recalc_col, text)
 def _input_field_unit(test_key: str, input_key: str) -> str:
     """Unit label from the catalog input field, if any."""
     test = TEST_CATALOG.get(test_key)
@@ -535,6 +546,159 @@ def _normalize_water_readings_paragraph_layout(doc: Document) -> None:
             cell = row.cells[2]
             if _water_readings_cell_max_right_indent_twips(cell) > 500:
                 _reset_water_readings_cell_paragraph_layout(cell)
+def _units_match(left: str, right: str) -> bool:
+    def norm(value: str) -> str:
+        return (value or "").strip().lower().replace("µ", "μ").replace(" ", "")
+
+    return bool(norm(left)) and norm(left) == norm(right)
+
+
+def _water_reading_display(row, col: int, raw: Any, unit: str) -> str:
+    """Blank reading cells keep the catalog unit. A filled Unit column already has it."""
+    text = _format_reading_text(raw, unit)
+    if col + 1 >= len(row.cells):
+        return text
+    sibling = row.cells[col + 1]
+    if sibling._tc is row.cells[col]._tc:
+        return text
+    sibling_text = _cell_text(sibling).strip()
+    if sibling_text and (
+        _units_match(sibling_text, unit) or text.endswith(sibling_text)
+    ):
+        return _format_reading_text(raw, "")
+    return text
+
+
+def _preserve_text_space(node) -> None:
+    if node.text and (node.text[:1] == " " or node.text[-1:] == " "):
+        node.set(qn("xml:space"), "preserve")
+
+
+def _paragraph_visible_text(paragraph) -> str:
+    return "".join(node.text or "" for node in paragraph._element.iter(qn("w:t"))).strip()
+
+
+def _is_static_unit_text(text: str) -> bool:
+    token = (text or "").strip().lower().replace("µ", "μ")
+    return token in {"mg/l", "ntu", "μs/cm", "us/cm"}
+
+
+def _write_placeholder_paragraph(paragraph, value: str) -> None:
+    nodes = list(paragraph._element.iter(qn("w:t")))
+    if not nodes:
+        paragraph.add_run(value)
+        return
+    nodes[0].text = value
+    _preserve_text_space(nodes[0])
+
+
+def _write_before_unit_paragraph(paragraph, value: str) -> None:
+    nodes = list(paragraph._element.iter(qn("w:t")))
+    unit_index = None
+    for index, node in enumerate(nodes):
+        if (node.text or "").strip():
+            unit_index = index
+            break
+    if unit_index is None:
+        _write_placeholder_paragraph(paragraph, value)
+        return
+    if unit_index > 0 and not (nodes[0].text or "").strip():
+        nodes[0].text = value
+        _preserve_text_space(nodes[0])
+        return
+    raw = nodes[unit_index].text or ""
+    stripped = raw.lstrip(" \t")
+    nodes[unit_index].text = f"{value} {stripped}"
+    _preserve_text_space(nodes[unit_index])
+
+
+def _append_break_line(paragraph, line: str) -> None:
+    br_run = OxmlElement("w:r")
+    br_run.append(OxmlElement("w:br"))
+    paragraph._element.append(br_run)
+    run = OxmlElement("w:r")
+    text_el = OxmlElement("w:t")
+    text_el.text = line
+    _preserve_text_space(text_el)
+    run.append(text_el)
+    paragraph._element.append(run)
+
+
+def _clear_wide_right_indent(paragraph) -> None:
+    """Drop a right indent that leaves no line width. Leave every other paragraph."""
+    p_pr = paragraph._element.pPr
+    if p_pr is None:
+        return
+    ind = p_pr.find(qn("w:ind"))
+    if ind is None:
+        return
+    raw = ind.get(qn("w:right"))
+    if raw is None:
+        return
+    try:
+        right = int(raw)
+    except ValueError:
+        return
+    if right > 500:
+        del ind.attrib[qn("w:right")]
+
+
+def _write_water_formula_reading(cell, value: str) -> None:
+    """Worked formula on the first Readings paragraph. Leave later unit paragraphs."""
+    text = (value or "").strip()
+    if not text or not cell.paragraphs:
+        return
+    paragraph = cell.paragraphs[0]
+    _clear_wide_right_indent(paragraph)
+    _write_placeholder_paragraph(paragraph, text)
+
+
+def _write_water_reading_value(cell, value: str) -> None:
+    """Put a reading into the reference placeholder. Leave units, indents, and other paragraphs."""
+    lines = [line.strip() for line in (value or "").split("\n") if line.strip()]
+    if not lines or not cell.paragraphs:
+        return
+    if _water_readings_cell_max_right_indent_twips(cell) > 500:
+        unit = ""
+        for paragraph in cell.paragraphs:
+            visible = _paragraph_visible_text(paragraph)
+            if _is_static_unit_text(visible):
+                unit = visible
+                break
+        text = lines[0]
+        if unit and not text.lower().endswith(unit.lower()):
+            text = f"{text} {unit}"
+        _reset_water_readings_cell_paragraph_layout(cell)
+        _set_paragraph_text(cell.paragraphs[0], text)
+        return
+    blank = None
+    unit_para = None
+    for paragraph in cell.paragraphs:
+        visible = _paragraph_visible_text(paragraph)
+        if not visible:
+            if blank is None:
+                blank = paragraph
+            continue
+        if unit_para is None and _is_static_unit_text(visible):
+            unit_para = paragraph
+    if unit_para is not None:
+        if blank is not None:
+            _write_placeholder_paragraph(blank, lines[0])
+        else:
+            _write_before_unit_paragraph(unit_para, lines[0])
+        return
+    slots = [
+        paragraph
+        for paragraph in cell.paragraphs
+        if not _paragraph_visible_text(paragraph)
+    ] or [cell.paragraphs[0]]
+    for index, line in enumerate(lines):
+        if index < len(slots):
+            _write_placeholder_paragraph(slots[index], line)
+        else:
+            _append_break_line(slots[-1], line)
+
+
 def _set_water_worksheet_reading_cell(row, reading_col: int, text: str) -> None:
     """Water 3-column worksheets: centered readings, allow wrap inside the column."""
     from services.docx_layout import set_cell_paragraph_alignment

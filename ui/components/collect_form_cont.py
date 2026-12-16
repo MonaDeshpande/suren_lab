@@ -37,13 +37,24 @@
             f"f_sampling_date_{sr_no}",
             getattr(saved_meta, "sampling_date", None),
         )
-        sample_drawn_by = str(
-            _saved_or_widget(
-                f"f_sample_drawn_by_{sr_no}",
-                getattr(saved_meta, "sample_drawn_by", "") or "",
+        sample_drawn_by = sample_drawn_by_for_save(
+            str(
+                _saved_or_widget(
+                    f"f_sample_drawn_by_{sr_no}",
+                    getattr(saved_meta, "sample_drawn_by", "") or "",
+                )
+                or ""
             )
-            or ""
         )
+        done_key = f"f_sampling_done_by_{sr_no}"
+        if done_key in st.session_state:
+            row_sampling_by_lab = sampling_by_lab_for_save(
+                str(st.session_state.get(done_key) or "")
+            )
+        else:
+            row_sampling_by_lab = (
+                getattr(saved_meta, "sampling_by_lab", None) if saved_meta else None
+            )
         sampling_method = str(
             _saved_or_widget(
                 f"f_sampling_method_{sr_no}",
@@ -107,9 +118,7 @@
                 package_type=None if package_cleared else (ptype if row_category == CATEGORY_FOOD else None),
                 parameters_select=parameters_select if row_category == CATEGORY_FOOD else "",
                 storage_temperature=row_storage,
-                sampling_by_lab=_yn_local(
-                    str(st.session_state.get(f"f_sampling_choice_{sr_no}", "") or "")
-                ),
+                sampling_by_lab=row_sampling_by_lab,
                 decision_rule=_yn_local(
                     str(st.session_state.get(f"f_decision_choice_{sr_no}", "") or "")
                 ),

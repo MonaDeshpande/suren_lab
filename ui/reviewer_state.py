@@ -33,6 +33,7 @@ _WIDGET_FIELDS = (
     "batch_no",
     "lab_code",
     "tests_processed",
+    "customer_request",
     "location",
     "sampling_method",
     "auth_signatory",

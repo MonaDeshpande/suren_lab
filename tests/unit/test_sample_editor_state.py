@@ -244,7 +244,8 @@ class TestSyncRequestPrefill:
         session_state["workflow_protocol_no_1"] = ""
         session_state["f_storage_temperature_1"] = ""
         session_state["f_storage_temperature_other_1"] = "leftover"
-        session_state["f_sampling_choice_1"] = "Not specified"
+        session_state["f_sampling_done_by_1"] = "--"
+        session_state["f_sample_drawn_by_1"] = "leftover name"
         session_state["f_service_type_1"] = ""
         session_state["f_delivery_mode_1"] = []
         session_state["f_decision_choice_1"] = "Not specified"
@@ -301,7 +302,8 @@ class TestSyncRequestPrefill:
         assert session_state["workflow_protocol_no_1"] == "P-77"
         assert session_state["f_storage_temperature_1"] == "Room Temp"
         assert session_state["f_storage_temperature_other_1"] == ""
-        assert session_state["f_sampling_choice_1"] == "Yes"
+        assert session_state["f_sampling_done_by_1"] == "Laboratory Representative"
+        assert session_state["f_sample_drawn_by_1"] == "--"
         assert session_state["f_service_type_1"] == "Urgent"
         assert session_state["f_delivery_mode_1"] == ["Email/Whatsapp"]
         assert session_state["f_decision_choice_1"] == "No"
@@ -309,3 +311,24 @@ class TestSyncRequestPrefill:
         assert "workflow_protocol_no_9" not in session_state
         assert "f_storage_temperature_9" not in session_state
         assert "sample_row_water_param_3" not in session_state
+
+    def test_sampling_dropdown_values_round_trip(self):
+        assert ui_components.sampling_done_by_widget_value(True) == (
+            "Laboratory Representative"
+        )
+        assert ui_components.sampling_done_by_widget_value(False) == "--"
+        assert ui_components.sampling_done_by_widget_value(None) == "--"
+        assert ui_components.sample_drawn_by_widget_value("customer", None) == "Customer"
+        assert ui_components.sample_drawn_by_widget_value("", False) == "Customer"
+        assert ui_components.sample_drawn_by_widget_value("", None) == "--"
+        assert ui_components.sample_drawn_by_widget_value("Ravi", True) == "Ravi"
+        assert ui_components.sample_drawn_by_options("Ravi") == [
+            "--",
+            "Customer",
+            "Ravi",
+        ]
+        assert ui_components.sample_drawn_by_for_save("--") == ""
+        assert ui_components.sample_drawn_by_for_save("Customer") == "Customer"
+        assert ui_components.sample_drawn_by_for_save("Ravi") == "Ravi"
+        assert ui_components.sampling_by_lab_for_save("Laboratory Representative") is True
+        assert ui_components.sampling_by_lab_for_save("--") is None

@@ -152,6 +152,7 @@ class ReviewerGenerationParams:
     generated_at: str
     condition_of_sample: str
     tests_processed: str | None
+    customer_request: str | None
     specification_by_test_name: dict[str, str] | None
     water_opts: WaterReportFillOptions | None
     micro_opts: MicroReportFillOptions | None
@@ -267,6 +268,8 @@ def build_generation_params(
             customer_sample_id=str(get_field("customer_sid", sample_code) or ""),
             sample_appearance=str(get_field("appearance", sample_code) or ""),
             testing_conducted_at=str(get_field("testing_at", sample_code) or ""),
+            tests_processed=str(get_field("tests_processed", sample_code) or ""),
+            customer_request=str(get_field("customer_request", sample_code) or ""),
             limit_overrides=limit_overrides,
             generated_by=generated_by,
             generated_at=generated_at,
@@ -290,6 +293,7 @@ def build_generation_params(
             limits_by_test_key=micro_limits,
             method_by_test_key=micro_methods,
             tests_processed=str(get_field("tests_processed", sample_code) or ""),
+            customer_request=str(get_field("customer_request", sample_code) or ""),
         )
 
     disclaimer_raw = str(get_field("disclaimer", sample_code) or "")
@@ -317,6 +321,11 @@ def build_generation_params(
         condition_of_sample=str(get_field("condition", sample_code) or ""),
         tests_processed=(
             str(get_field("tests_processed", sample_code) or "")
+            if not is_water and not is_micro
+            else None
+        ),
+        customer_request=(
+            str(get_field("customer_request", sample_code) or "")
             if not is_water and not is_micro
             else None
         ),
@@ -384,6 +393,7 @@ def generate_reviewer_final_report(
         generated_at=params.generated_at,
         condition_of_sample=params.condition_of_sample,
         tests_processed=params.tests_processed,
+        customer_request=params.customer_request,
         specification_by_test_name=params.specification_by_test_name,
         water_opts=params.water_opts,
         micro_opts=params.micro_opts,

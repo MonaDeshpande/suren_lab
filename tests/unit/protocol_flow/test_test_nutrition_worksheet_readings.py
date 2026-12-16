@@ -159,9 +159,16 @@ class TestNutritionWorksheetReadings:
         out = fill_protocol_docx_bytes(sample, _header(), results)
         doc = Document(io.BytesIO(out))
         body = "\n".join(p.text for p in doc.paragraphs)
+        protein = next(
+            p.text
+            for p in doc.paragraphs
+            if (p.text or "").strip().lower().startswith("total protein")
+        )
         assert "0.014" in body
         assert "6.5" in body
-        assert "× 6.25" in body or "x 6.25" in body.lower()
+        assert " X 6.25" in protein
+        assert "*" not in protein
+        assert "×" not in protein
 
     def test_nutrition_protein_hcl_formula_uses_hcl_normality(self):
         sample = _sample(

@@ -176,7 +176,7 @@ def test_fssai_parameters_default_tests_processed_on_report():
         _header(),
         [_moisture_result()],
     )
-    assert data.tests_processed == "FSSAI"
+    assert data.tests_processed == DEFAULT_TESTS_PROCESSED
     assert "whole Jaggery" not in data.remark_text
     assert "FSSAI" in data.remark_text
 

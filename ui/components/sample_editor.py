@@ -446,12 +446,69 @@ def _migrate_sample_editor_df(df: pd.DataFrame, category: str) -> pd.DataFrame:
     return _normalize_ctr_df(
         pd.DataFrame(rows) if rows else pd.DataFrame(_default_sample_rows())
     )
+
+from services.sampling_labels import (
+    SAMPLE_DRAWN_BY_CUSTOMER,
+    SAMPLE_DRAWN_BY_UNSPECIFIED,
+    SAMPLING_DONE_BY_LAB,
+    SAMPLING_DONE_BY_UNSPECIFIED,
+    report_sample_drawn_by,
+    report_sampling_done_by,
+)
+
+_SAMPLE_DRAWN_BY_OPTIONS = (SAMPLE_DRAWN_BY_UNSPECIFIED, SAMPLE_DRAWN_BY_CUSTOMER)
+_SAMPLING_DONE_BY_OPTIONS = (SAMPLING_DONE_BY_UNSPECIFIED, SAMPLING_DONE_BY_LAB)
+
+
+def _options_with_current(options: tuple[str, ...], current: str) -> list[str]:
+    values = list(options)
+    text = (current or "").strip()
+    if text and text not in values:
+        values.append(text)
+    return values
+
+
+def sample_drawn_by_options(current: str) -> list[str]:
+    return _options_with_current(_SAMPLE_DRAWN_BY_OPTIONS, current)
+
+
+def sampling_done_by_options(current: str) -> list[str]:
+    return _options_with_current(_SAMPLING_DONE_BY_OPTIONS, current)
+
+
+def sample_drawn_by_widget_value(
+    sample_drawn_by: str | None, sampling_by_lab: bool | None
+) -> str:
+    """Dropdown value for a stored name. An old explicit No with no name is Customer."""
+    return report_sample_drawn_by(sample_drawn_by, sampling_by_lab)
+
+
+def sampling_done_by_widget_value(sampling_by_lab: bool | None) -> str:
+    return report_sampling_done_by(sampling_by_lab)
+
+
+def sample_drawn_by_for_save(choice: str) -> str:
+    value = (choice or "").strip()
+    if not value or value == SAMPLE_DRAWN_BY_UNSPECIFIED:
+        return ""
+    if value.lower() == SAMPLE_DRAWN_BY_CUSTOMER.lower():
+        return SAMPLE_DRAWN_BY_CUSTOMER
+    return value
+
+
+def sampling_by_lab_for_save(choice: str) -> Optional[bool]:
+    if (choice or "").strip() == SAMPLING_DONE_BY_LAB:
+        return True
+    return None
+
+
 _SR_WIDGET_PREFIXES = (
     "f_storage_temperature_other_",
     "f_storage_temperature_",
     "f_condition_",
     "f_appearance_",
     "f_sample_drawn_by_",
+    "f_sampling_done_by_",
     "f_sampling_method_",
     "f_sampling_location_",
     "f_sampling_date_",
@@ -667,7 +724,15 @@ def _sync_request_prefill(request: TestRequestData) -> None:
             samp = getattr(s, "sampling_by_lab", None)
             if samp is None:
                 samp = request.sampling_by_lab
-            st.session_state[f"f_sampling_choice_{s.sr_no}"] = _bool_to_yn_choice(samp)
+            st.session_state[f"f_sampling_done_by_{s.sr_no}"] = (
+                sampling_done_by_widget_value(samp)
+            )
+            st.session_state[f"f_sample_drawn_by_{s.sr_no}"] = (
+                sample_drawn_by_widget_value(
+                    getattr(s, "sample_drawn_by", "") or "",
+                    samp,
+                )
+            )
             dec = getattr(s, "decision_rule", None)
             if dec is None:
                 dec = request.decision_rule
@@ -779,9 +844,6 @@ def _sync_request_prefill(request: TestRequestData) -> None:
             )
             st.session_state[f"f_appearance_{s.sr_no}_appearance_custom"] = ""
             st.session_state[f"f_appearance_{s.sr_no}_appearance_search"] = ""
-            st.session_state[f"f_sample_drawn_by_{s.sr_no}"] = (
-                getattr(s, "sample_drawn_by", "") or ""
-            )
             st.session_state[f"f_sampling_method_{s.sr_no}"] = (
                 getattr(s, "sampling_method", "") or ""
             )

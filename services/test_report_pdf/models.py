@@ -181,6 +181,7 @@ class TestReportData:
     condition_of_sample: str = ""
     test_performance_date: str = ""
     tests_processed: str = ""
+    customer_request: str = ""
     sample_quantity: str = ""
     appearance: str = ""
     date_of_sampling: str = "--"
@@ -259,16 +260,9 @@ def _default_tests_processed(
     *,
     is_water: bool,
 ) -> str:
-    """CTR Parameters (e.g. FSSAI) on reports; water uses parameters or Drinking Water."""
-    from services.test_packages import ctr_parameters_label_for_sample
-
-    label = ctr_parameters_label_for_sample(
-        parameters=sample.parameters,
-        package_type=sample.package_type,
-    )
-    if is_water:
-        return label or "Drinking Water"
-    return label or DEFAULT_TESTS_PROCESSED
+    """Text printed in the existing Tests processed cell."""
+    del sample, is_water
+    return DEFAULT_TESTS_PROCESSED
 def default_checked_by_analysts(sample: SampleRecord) -> str:
     """Full name(s) of assigned analyst(s) for the final report Checked by block."""
     cat = normalize_category(sample.category)

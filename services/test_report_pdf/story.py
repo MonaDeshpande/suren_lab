@@ -208,6 +208,7 @@ def _build_report_story(
                 ("TOPPADDING", (0, 0), (-1, -1), 3),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
                 ("SPAN", (1, 0), (3, 0)),  # customer name/address
+                ("SPAN", (0, 6), (3, 6)),  # as per customer request
                 ("SPAN", (1, 7), (3, 7)),  # appearance
             ]
         )

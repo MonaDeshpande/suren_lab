@@ -281,3 +281,81 @@ def set_cell_multiblock(cell, blocks: list[CellBlock]) -> None:
         after = block.get("space_after_pt")
         if after is not None:
             para.paragraph_format.space_after = Pt(after)
+
+
+def _norm_row_label(text: str) -> str:
+    return " ".join((text or "").replace("\n", " ").split()).casefold().rstrip(".")
+
+
+def find_table_row(table: Table, label: str) -> int | None:
+    """Index of the row whose first cell matches *label*."""
+    want = _norm_row_label(label)
+    for index, row in enumerate(table.rows):
+        if not row.cells:
+            continue
+        if _norm_row_label(row.cells[0].text) == want:
+            return index
+    return None
+
+
+def _distinct_row_cells(row) -> list:
+    cells = []
+    seen: list = []
+    for cell in row.cells:
+        if any(cell._tc is previous for previous in seen):
+            continue
+        seen.append(cell._tc)
+        cells.append(cell)
+    return cells
+
+
+def set_row_span_text(row, text: str) -> None:
+    """Merge the row into one cell and set its text."""
+    cells = row.cells
+    if not cells:
+        return
+    master = cells[0]
+    for cell in cells[1:]:
+        if cell._tc is not master._tc:
+            try:
+                master.merge(cell)
+            except ValueError:
+                pass
+    set_cell_text(master, text)
+
+
+def insert_label_row_before(
+    table: Table, before_label: str, label: str, value: str
+) -> None:
+    """Insert a label/value row before *before_label* when *label* is missing."""
+    if find_table_row(table, label) is not None:
+        return
+    anchor = find_table_row(table, before_label)
+    if anchor is None:
+        return
+    row = insert_table_row_before(table, anchor, anchor)
+    cells = _distinct_row_cells(row)
+    if cells:
+        set_cell_text(cells[0], label)
+    if len(cells) > 1:
+        set_cell_text(cells[1], value)
+    for extra in cells[2:]:
+        set_cell_text(extra, "")
+
+
+def insert_span_row_after_label(table: Table, label: str, text: str) -> None:
+    """Insert a full-width row of *text* immediately under *label*."""
+    index = find_table_row(table, label)
+    if index is None:
+        return
+    note = (text or "").strip()
+    if not note:
+        return
+    nxt = index + 1
+    if nxt < len(table.rows) and _norm_row_label(table.rows[nxt].cells[0].text) == _norm_row_label(note):
+        return
+    if nxt >= len(table.rows):
+        new_row = duplicate_table_row(table, index)
+    else:
+        new_row = insert_table_row_before(table, nxt, index)
+    set_row_span_text(new_row, note)

@@ -71,10 +71,27 @@ CREATE TABLE IF NOT EXISTS test_requests (
     delivery_mode       TEXT,                      -- Collect | Courier | Email/Whatsapp
     payment_details     TEXT,                      -- Advance / amount / remarks
     sample_description  TEXT,                      -- Free-text description block
+    snapshot_customer_name   TEXT,
+    snapshot_address         TEXT,
+    snapshot_contact_person  TEXT,
+    snapshot_contact_number  TEXT,
+    snapshot_email           TEXT,
+    snapshot_gst_number      TEXT,
+    snapshot_contacts_json   TEXT,
     is_active           BOOLEAN     NOT NULL DEFAULT TRUE,
 
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Existing databases already have test_requests; add snapshot columns only when missing.
+ALTER TABLE test_requests
+    ADD COLUMN IF NOT EXISTS snapshot_customer_name TEXT,
+    ADD COLUMN IF NOT EXISTS snapshot_address TEXT,
+    ADD COLUMN IF NOT EXISTS snapshot_contact_person TEXT,
+    ADD COLUMN IF NOT EXISTS snapshot_contact_number TEXT,
+    ADD COLUMN IF NOT EXISTS snapshot_email TEXT,
+    ADD COLUMN IF NOT EXISTS snapshot_gst_number TEXT,
+    ADD COLUMN IF NOT EXISTS snapshot_contacts_json TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_test_requests_customer
     ON test_requests (customer_id);
@@ -272,6 +289,7 @@ CREATE TABLE IF NOT EXISTS request_samples (
                         CHECK (category IN ('food', 'water', 'cattle_feed_fertilizer', 'micro')),
     tests_to_perform    TEXT,                          -- Display names of selected tests
     tests_json          TEXT,                          -- JSON list of catalog test_keys
+    tests_inactive_json TEXT        NOT NULL DEFAULT '[]',
     status              TEXT        NOT NULL DEFAULT 'pending'
                         CHECK (status IN ('pending', 'in_progress', 'completed', 'reported')),
     analyst_remarks     TEXT,
@@ -320,6 +338,9 @@ CREATE TABLE IF NOT EXISTS request_samples (
     expires_at          TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '50 days'),
     is_active           BOOLEAN     NOT NULL DEFAULT TRUE
 );
+
+ALTER TABLE request_samples
+    ADD COLUMN IF NOT EXISTS tests_inactive_json TEXT NOT NULL DEFAULT '[]';
 
 CREATE INDEX IF NOT EXISTS idx_request_samples_request
     ON request_samples (request_id);
@@ -644,6 +665,60 @@ CREATE INDEX IF NOT EXISTS idx_entity_versions_entity
 
 CREATE INDEX IF NOT EXISTS idx_entity_versions_created_at
     ON entity_versions (created_at DESC);
+
+-- ---------------------------------------------------------------------------
+-- sample_categories  (builtin plus admin-defined sample categories)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS sample_categories (
+    category_key  TEXT        PRIMARY KEY,
+    label         TEXT        NOT NULL,
+    is_builtin    BOOLEAN     NOT NULL DEFAULT FALSE,
+    is_active     BOOLEAN     NOT NULL DEFAULT TRUE,
+    sort_order    INTEGER     NOT NULL DEFAULT 100,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO sample_categories (category_key, label, is_builtin, is_active, sort_order)
+VALUES
+    ('food', 'Food', TRUE, TRUE, 10),
+    ('water', 'Water', TRUE, TRUE, 20),
+    ('cattle_feed_fertilizer', 'Cattle Feed / Fertilizer', TRUE, TRUE, 30),
+    ('micro', 'Micro', TRUE, TRUE, 40)
+ON CONFLICT (category_key) DO NOTHING;
+
+-- ---------------------------------------------------------------------------
+-- formula_layouts  (Word observation block for a formula version or inbuilt test)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS formula_layouts (
+    id          SERIAL PRIMARY KEY,
+    formula_id  INTEGER UNIQUE
+                REFERENCES custom_formulas(id) ON DELETE CASCADE,
+    test_key    TEXT,
+    filename    TEXT        NOT NULL DEFAULT '',
+    docx        BYTEA       NOT NULL,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT formula_layouts_target_check CHECK (
+        (formula_id IS NOT NULL AND test_key IS NULL)
+        OR (formula_id IS NULL AND test_key IS NOT NULL)
+    )
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_formula_layouts_inbuilt_test
+    ON formula_layouts (test_key)
+    WHERE formula_id IS NULL;
+
+-- ---------------------------------------------------------------------------
+-- reviewer_report_drafts  (final-report fields kept across browser sessions)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS reviewer_report_drafts (
+    sample_code   TEXT        PRIMARY KEY,
+    draft_json    JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_reviewer_report_drafts_updated
+    ON reviewer_report_drafts (updated_at);
 
 -- ---------------------------------------------------------------------------
 -- Auto-update customers.updated_at / users.updated_at on any change

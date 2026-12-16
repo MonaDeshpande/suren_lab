@@ -1506,6 +1506,80 @@ def _append_water_micro_cca_page(
     )
 
 
+def _is_water_description_readings_table(table: Table) -> bool:
+    if not table.rows:
+        return False
+    header = " ".join(_cell_text(cell) for cell in table.rows[0].cells).lower()
+    return "description" in header and "reading" in header
+
+
+def _keep_water_worksheet_with_title(
+    title: Paragraph,
+    table: Table,
+    leading: list[Paragraph],
+) -> None:
+    """Move the title and every worksheet row together. Do not glue the next test."""
+    for row in table.rows:
+        _set_row_cant_split(row)
+    paragraphs: list[Paragraph] = [title, *leading]
+    seen: set[int] = set()
+    for row in table.rows:
+        for cell in row.cells:
+            for para in cell.paragraphs:
+                key = id(para._element)
+                if key in seen:
+                    continue
+                seen.add(key)
+                paragraphs.append(para)
+    for para in paragraphs[:-1]:
+        _set_paragraph_keep_with_next(para)
+    if paragraphs:
+        _clear_paragraph_keep_with_next(paragraphs[-1])
+
+
+def _keep_water_worksheet_blocks_together(doc: Document) -> None:
+    """Keep each Description/Readings worksheet with the title above it."""
+    for child in list(doc.element.body):
+        if not child.tag.endswith("p"):
+            continue
+        title = Paragraph(child, doc)
+        if not (title.text or "").strip():
+            continue
+        nxt = child.getnext()
+        leading: list[Paragraph] = []
+        while nxt is not None and nxt.tag.endswith("p"):
+            if _paragraph_is_page_break_only(nxt):
+                nxt = None
+                break
+            blank = Paragraph(nxt, doc)
+            if (blank.text or "").strip():
+                nxt = None
+                break
+            leading.append(blank)
+            nxt = nxt.getnext()
+        if nxt is None or not nxt.tag.endswith("tbl"):
+            continue
+        table = Table(nxt, doc)
+        if not _is_water_description_readings_table(table):
+            continue
+        _keep_water_worksheet_with_title(title, table, leading)
+
+
+def _drop_empty_paragraphs_after_other_tests(doc: Document) -> None:
+    """Drop the blank lines after Other Tests. They open a page with no body text."""
+    body = doc.element.body
+    for child in reversed(list(body)):
+        if child.tag == qn("w:sectPr"):
+            continue
+        if not child.tag.endswith("p"):
+            break
+        if (Paragraph(child, doc).text or "").strip():
+            break
+        parent = child.getparent()
+        if parent is not None:
+            parent.remove(child)
+
+
 def _finalize_water_protocol_doc(
     doc: Document,
     sample: SampleRecord,
@@ -1517,11 +1591,11 @@ def _finalize_water_protocol_doc(
     include_water_micro: bool | None = None,
 ) -> None:
     """
-    Water post-fill: value fills, pagination, and geometry sync from the same
-    reference file — full form kept (no section prune or title renumbering).
+    Write app values into the 15 Dec chemical sheet and leave its layout alone.
 
     ``include_water_micro=False`` drops Total Coliform and E. coli for a
     chemical-only protocol. None keeps the sample's own micro tests.
+    The micro page is still appended from MICRO(Water).docx.
     """
     if include_water_micro is False:
         has_micro = False
@@ -1530,69 +1604,21 @@ def _finalize_water_protocol_doc(
     else:
         has_micro = _water_sample_includes_micro(sample)
     _prune_water_template_micro_appendix(doc)
-    _sync_water_body_tables_from_reference(doc)
-    _fill_water_repeat_protocol_headers(doc, sample, header)
-    _apply_water_reference_pagination(doc)
-    _apply_cant_split_all_water_body_tables(doc)
-    _remove_water_body_prepared_signoff_tables(doc)
-    if _water_reference_uses_legacy_footer():
-        _strip_water_body_signature_blocks(doc)
     _ensure_water_protocol_section_headers(doc, sample, header, has_micro=has_micro)
-    _apply_water_section_page_groups(doc)
-    _apply_water_worksheet_page_layout(doc)
+    _fill_appearance_worksheet_block(doc, header, by_key)
+    _remove_blank_band_above_water_appearance(doc)
+    analyst = (generated_by or "").strip() or _protocol_chemical_analyst(sample, header)
+    _fill_water_body_analyst_signature(doc, analyst)
+    _keep_water_worksheet_blocks_together(doc)
+    _drop_empty_paragraphs_after_other_tests(doc)
     if has_micro:
         _apply_water_micro_block_page_layout(doc)
         _trim_water_micro_block_tail(doc)
         _remove_duplicate_page_break_before_water_micro(doc)
-    _apply_water_final_page_keep_together(doc, has_micro=has_micro)
-    _apply_water_structural_spacing(doc)
-    _ensure_water_protocol_footers(doc)
-    _apply_water_observation_worksheet_layout(doc)
-    ref = _water_reference_document()
-    if ref is not None and WATER_REF_PHYSICAL_TABLE_INDEX < len(ref.tables):
-        for table in doc.tables:
-            if len(table.columns) == len(ref.tables[WATER_REF_PHYSICAL_TABLE_INDEX].columns):
-                if _is_water_physical_parameters_table(table):
-                    _sync_water_table_from_reference(
-                        table, ref.tables[WATER_REF_PHYSICAL_TABLE_INDEX]
-                    )
-                    break
-    _sync_water_appearance_paragraph_from_reference(doc)
-    _fill_appearance_worksheet_block(doc, header, by_key)
-    _normalize_water_readings_paragraph_layout(doc)
-    _normalize_water_page1_sample_table(doc)
-    _resync_water_page1_tables_from_reference(doc)
-    _sync_water_body_tables_from_reference(doc)
-    for table in doc.tables:
-        _make_table_inline(table)
-    _unify_water_page1_tables_to_header(doc)
-    _resync_water_page1_tables_from_reference(doc)
-    _style_water_footer_tables(doc)
-    _restore_water_footer_director_approval(doc)
-    _match_water_tables_to_header_width(doc)
-    _match_water_header_identity_table_widths(doc)
-    _restore_water_formula_description_layouts_in_doc(doc, by_key)
-    _apply_water_whole_worksheet_keep_together(doc)
-    analyst = (generated_by or "").strip() or _protocol_chemical_analyst(sample, header)
-    legacy_footer = _water_reference_uses_legacy_footer()
-    if legacy_footer:
-        _strip_water_body_signature_blocks(doc)
-    _ensure_water_protocol_footers(doc)
-    _style_water_footer_tables(doc)
-    if legacy_footer:
-        _restore_water_footer_director_approval(doc)
-    _match_water_tables_to_header_width(doc)
-    _fill_water_body_analyst_signature(doc, analyst)
-    if legacy_footer:
-        _fill_water_footer_signature_blocks(doc, analyst=analyst)
-    if has_micro:
         _append_water_micro_cca_page(
             doc, sample, header, by_key, generated_at=generated_at
         )
         _fill_water_body_analyst_signature(doc, analyst)
-        if legacy_footer:
-            _fill_water_footer_signature_blocks(doc, analyst=analyst)
-    _bold_protocol_test_names(doc)
 
 
 def _printable_water_table_target_twips(doc: Document) -> int | None:

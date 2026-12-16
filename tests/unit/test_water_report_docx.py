@@ -305,13 +305,19 @@ class TestWaterReportDocx:
         for table_idx in range(min(5, len(ref.tables), len(doc.tables))):
             ref_table = ref.tables[table_idx]
             out_table = doc.tables[table_idx]
-            assert len(out_table.rows) == len(ref_table.rows)
-            for ri, (out_row, ref_row) in enumerate(
-                zip(out_table.rows, ref_table.rows)
-            ):
-                assert _row_tr_height_twips(out_row) == _row_tr_height_twips(ref_row), (
-                    f"table {table_idx} row {ri} height mismatch"
-                )
+            customer = "customer name" in (out_table.rows[0].cells[0].text or "").lower()
+            extra = 1 if customer else 0
+            assert len(out_table.rows) == len(ref_table.rows) + extra
+            pairs = (
+                [(i, i) for i in range(5)]
+                + [(i + extra, i) for i in range(5, len(ref_table.rows))]
+                if extra
+                else [(i, i) for i in range(len(ref_table.rows))]
+            )
+            for out_i, ref_i in pairs:
+                assert _row_tr_height_twips(out_table.rows[out_i]) == _row_tr_height_twips(
+                    ref_table.rows[ref_i]
+                ), f"table {table_idx} row {out_i} height mismatch"
 
     def test_water_body_tables_unchanged_label_cells(self):
         ref = Document(str(WATER_FINAL_REPORT_TEMPLATE_PATH))
@@ -398,9 +404,9 @@ class TestWaterReportDocx:
     @pytest.mark.parametrize(
         ("sampling_by_lab", "drawn_by", "done_by_lab"),
         [
-            (True, "Lab", "Yes"),
-            (False, "Client", "No"),
-            (None, "Not Specified", "No"),
+            (True, "--", "Laboratory Representative"),
+            (False, "Customer", "--"),
+            (None, "--", "--"),
         ],
     )
     def test_sampling_fields_follow_reception(
@@ -432,7 +438,22 @@ class TestWaterReportDocx:
         assert "27/07/2026" in _cell_text(info.rows[2].cells[3])
         assert "Packed in plastic container" in _cell_text(info.rows[4].cells[1])
         assert "30/07/2026" in _cell_text(info.rows[4].cells[3])
-        assert "Colorless transparent liquid" in _cell_text(info.rows[5].cells[1])
+        assert "Colorless transparent liquid" in _cell_text(info.rows[6].cells[1])
+        assert _values_beside_label(doc, "Tests processed") == [
+            "As per customer request",
+            "As per customer request",
+        ]
+        assert _cell_text(info.rows[5].cells[0]) == "Tests processed"
+
+    def test_tests_processed_override_stays_in_the_same_row(self):
+        opts = WaterReportFillOptions(
+            tests_processed="IS 10500",
+            customer_request="As per IS 10500",
+        )
+        out = fill_water_test_report_docx_bytes(_sample(), _header(), [], opts=opts)
+        doc = Document(io.BytesIO(out))
+        assert _values_beside_label(doc, "Tests processed") == ["IS 10500", "IS 10500"]
+        assert _cell_text(doc.tables[0].rows[6].cells[0]) != "As per IS 10500"
 
     def test_physical_section_fills_odor(self):
         results = [

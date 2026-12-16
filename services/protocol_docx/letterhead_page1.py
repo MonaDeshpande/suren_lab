@@ -253,6 +253,18 @@ def _sync_water_appearance_paragraph_from_reference(doc: Document) -> None:
     if ref_app is None:
         return
     _copy_water_appearance_paragraph_ppr_from_reference(app_para, ref_app)
+def _is_water_appearance_value_table(table) -> bool:
+    """15 Dec chemical sheet: one row, label in cell 0, handwriting value in cell 1."""
+    if len(table.rows) != 1:
+        return False
+    row = table.rows[0]
+    if len(row.cells) < 2 or row.cells[0]._tc is row.cells[1]._tc:
+        return False
+    return (_cell_text(row.cells[0]) or "").strip().lower() == "appearance"
+def _collapse_cell_to_single_paragraph(cell) -> None:
+    """Drop extra empty paragraphs so a handwriting box does not print as a blank band."""
+    for paragraph in list(cell.paragraphs)[1:]:
+        _delete_paragraph(paragraph)
 def _fill_appearance_worksheet_block(
     doc: Document,
     header: ProtocolHeader,
@@ -260,10 +272,15 @@ def _fill_appearance_worksheet_block(
 ) -> None:
     """Show saved appearance text in the observation-section appearance block."""
     text = _appearance_result_text(header, by_key)
-    if not text:
-        return
     for table in doc.tables:
-        if not _is_appearance_only_table(table):
+        if _is_water_appearance_value_table(table):
+            value_cell = table.rows[0].cells[1]
+            if text and value_cell.paragraphs:
+                _set_paragraph_text(value_cell.paragraphs[0], text)
+            elif text:
+                _set_cell(value_cell, text)
+            continue
+        if not text or not _is_appearance_only_table(table):
             continue
         row = table.rows[0]
         if (
@@ -283,6 +300,8 @@ def _fill_appearance_worksheet_block(
         else:
             _set_cell(cell, f"APPEARANCE: {text}")
         return
+    if not text:
+        return
     app_para = _water_appearance_body_paragraph(doc)
     if app_para is None:
         return
@@ -292,6 +311,34 @@ def _fill_appearance_worksheet_block(
         _set_paragraph_text(app_para, f"{label}: {text}")
     else:
         _set_paragraph_text(app_para, f"APPEARANCE: {text}")
+def _remove_blank_band_above_water_appearance(doc: Document) -> None:
+    """Drop the empty bordered band printed directly above the Appearance table."""
+    for table in doc.tables:
+        if not _is_water_appearance_value_table(table):
+            continue
+        element = table._tbl.getprevious()
+        while element is not None and element.tag.endswith("p"):
+            if _paragraph_is_page_break_only(element):
+                break
+            if (Paragraph(element, doc).text or "").strip():
+                break
+            previous = element.getprevious()
+            parent = element.getparent()
+            if parent is not None:
+                parent.remove(element)
+            element = previous
+        if element is not None and element.tag.endswith("tbl"):
+            previous_table = Table(element, doc)
+            visible = "".join(
+                (cell.text or "")
+                for row in previous_table.rows
+                for cell in row.cells
+            ).strip()
+            if not visible:
+                parent = element.getparent()
+                if parent is not None:
+                    parent.remove(element)
+        return
 def _promote_appearance_table_to_paragraph(doc: Document) -> None:
     """Replace the 1x1 appearance table with a body paragraph for stable PDF flow."""
     for table in list(doc.tables):
@@ -605,8 +652,6 @@ def _fill_water_summary_in_place(
             continue
         result_text = (res.result_value or "").strip()
         _set_cell(row.cells[3], result_text)
-        if len(row.cells) >= 5 and (res.unit or "").strip():
-            _set_cell(row.cells[4], (res.unit or "").strip())
 def _rebuild_summary_table(
     table,
     summary_rows: list[tuple[str, str, str, str, str]],
@@ -862,14 +907,191 @@ def _apply_water_tds_fraction_description_content(
             if ref_row.cells:
                 ref_cell = ref_row.cells[0]
         _align_water_tds_fraction_denominator(cell, ref_cell)
+def _set_cell_vertical_alignment(cell, val: str = "center") -> None:
+    tc_pr = cell._tc.get_or_add_tcPr()
+    v_align = tc_pr.find(qn("w:vAlign"))
+    if v_align is None:
+        v_align = OxmlElement("w:vAlign")
+        tc_pr.append(v_align)
+    v_align.set(qn("w:val"), val)
+
+
+def _oxml_text_paragraph(text: str, *, center: bool) -> OxmlElement:
+    paragraph = OxmlElement("w:p")
+    p_pr = OxmlElement("w:pPr")
+    spacing = OxmlElement("w:spacing")
+    spacing.set(qn("w:before"), "0")
+    spacing.set(qn("w:after"), "0")
+    spacing.set(qn("w:line"), "240")
+    spacing.set(qn("w:lineRule"), "auto")
+    p_pr.append(spacing)
+    if center:
+        jc = OxmlElement("w:jc")
+        jc.set(qn("w:val"), "center")
+        p_pr.append(jc)
+    paragraph.append(p_pr)
+    run = OxmlElement("w:r")
+    text_el = OxmlElement("w:t")
+    text_el.set(qn("xml:space"), "preserve")
+    text_el.text = text
+    run.append(text_el)
+    paragraph.append(run)
+    return paragraph
+
+
+def _nil_tc_borders(*, bottom: bool = False) -> OxmlElement:
+    borders = OxmlElement("w:tcBorders")
+    for edge in ("top", "left", "bottom", "right"):
+        mark = OxmlElement(f"w:{edge}")
+        if edge == "bottom" and bottom:
+            mark.set(qn("w:val"), "single")
+            mark.set(qn("w:sz"), "6")
+            mark.set(qn("w:space"), "0")
+            mark.set(qn("w:color"), "000000")
+        else:
+            mark.set(qn("w:val"), "nil")
+        borders.append(mark)
+    return borders
+
+
+def _fraction_table_cell(
+    text: str,
+    width: int,
+    *,
+    vmerge: str | None = None,
+    bottom_border: bool = False,
+    vcenter: bool = False,
+) -> OxmlElement:
+    cell = OxmlElement("w:tc")
+    tc_pr = OxmlElement("w:tcPr")
+    tc_w = OxmlElement("w:tcW")
+    tc_w.set(qn("w:w"), str(width))
+    tc_w.set(qn("w:type"), "dxa")
+    tc_pr.append(tc_w)
+    if vmerge:
+        merge = OxmlElement("w:vMerge")
+        if vmerge == "restart":
+            merge.set(qn("w:val"), "restart")
+        tc_pr.append(merge)
+    if vcenter:
+        align = OxmlElement("w:vAlign")
+        align.set(qn("w:val"), "center")
+        tc_pr.append(align)
+    tc_pr.append(_nil_tc_borders(bottom=bottom_border))
+    cell.append(tc_pr)
+    cell.append(_oxml_text_paragraph(text, center=True))
+    return cell
+
+
+def _water_tds_fraction_table() -> OxmlElement:
+    """TDS = beside a numerator-width bar, with W centered under that bar."""
+    label_w = 900
+    num_w = 2800
+    table = OxmlElement("w:tbl")
+    tbl_pr = OxmlElement("w:tblPr")
+    tbl_w = OxmlElement("w:tblW")
+    tbl_w.set(qn("w:w"), str(label_w + num_w))
+    tbl_w.set(qn("w:type"), "dxa")
+    tbl_pr.append(tbl_w)
+    jc = OxmlElement("w:jc")
+    jc.set(qn("w:val"), "center")
+    tbl_pr.append(jc)
+    borders = OxmlElement("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        mark = OxmlElement(f"w:{edge}")
+        mark.set(qn("w:val"), "nil")
+        borders.append(mark)
+    tbl_pr.append(borders)
+    layout = OxmlElement("w:tblLayout")
+    layout.set(qn("w:type"), "fixed")
+    tbl_pr.append(layout)
+    table.append(tbl_pr)
+    grid = OxmlElement("w:tblGrid")
+    for width in (label_w, num_w):
+        col = OxmlElement("w:gridCol")
+        col.set(qn("w:w"), str(width))
+        grid.append(col)
+    table.append(grid)
+
+    top = OxmlElement("w:tr")
+    top.append(
+        _fraction_table_cell("TDS =", label_w, vmerge="restart", vcenter=True)
+    )
+    top.append(
+        _fraction_table_cell(
+            "(W2−W1) x1000x1000",
+            num_w,
+            bottom_border=True,
+        )
+    )
+    table.append(top)
+    bottom = OxmlElement("w:tr")
+    bottom.append(_fraction_table_cell("", label_w, vmerge="continue"))
+    bottom.append(_fraction_table_cell("W", num_w))
+    table.append(bottom)
+    return table
+
+
+def _collapse_water_tds_spacer_row(table: Table) -> None:
+    """Keep the reference spacer row, without a blank band above the fraction."""
+    if len(table.rows) <= WATER_TDS_FORMULA_ROW_INDICES[0]:
+        return
+    row = table.rows[WATER_TDS_FORMULA_ROW_INDICES[0]]
+    tr_pr = row._tr.find(qn("w:trPr"))
+    if tr_pr is None:
+        tr_pr = OxmlElement("w:trPr")
+        row._tr.insert(0, tr_pr)
+    height = tr_pr.find(qn("w:trHeight"))
+    if height is None:
+        height = OxmlElement("w:trHeight")
+        tr_pr.append(height)
+    height.set(qn("w:val"), "40")
+    height.set(qn("w:hRule"), "exact")
+    desc_col = _water_formula_description_col(row)
+    if desc_col >= len(row.cells):
+        return
+    for paragraph in row.cells[desc_col].paragraphs:
+        p_pr = paragraph._element.get_or_add_pPr()
+        spacing = p_pr.find(qn("w:spacing"))
+        if spacing is None:
+            spacing = OxmlElement("w:spacing")
+            p_pr.append(spacing)
+        spacing.set(qn("w:before"), "0")
+        spacing.set(qn("w:after"), "0")
+        spacing.set(qn("w:line"), "40")
+        spacing.set(qn("w:lineRule"), "exact")
+
+
+def _write_water_tds_plain_fraction(table: Table) -> None:
+    """Compact TDS fraction: label beside a short bar, denominator under the bar."""
+    if len(table.rows) <= WATER_TDS_FORMULA_ROW_INDICES[1]:
+        return
+    row = table.rows[WATER_TDS_FORMULA_ROW_INDICES[1]]
+    desc_col = _water_formula_description_col(row)
+    if desc_col >= len(row.cells):
+        return
+    cell = row.cells[desc_col]
+    tc = cell._tc
+    for child in list(tc):
+        if child.tag.endswith("tcPr"):
+            continue
+        tc.remove(child)
+    _set_cell_vertical_alignment(cell, "center")
+    # A table inside a paragraph is invalid OOXML; Word refuses to open the file.
+    tc.append(_water_tds_fraction_table())
+    tc.append(OxmlElement("w:p"))
+    _collapse_water_tds_spacer_row(table)
+
+
 def _restore_water_tds_formula_description_layout(
     table: Table,
     ref_table: Table,
     *,
     reading_text: str = "",
 ) -> None:
+    """Keep the reference formula cell, then draw a stable fraction and the result."""
     _copy_water_tds_formula_description_from_reference(table, ref_table)
-    _apply_water_tds_fraction_description_content(table, ref_table)
+    _write_water_tds_plain_fraction(table)
     if reading_text and len(table.rows) > WATER_TDS_FORMULA_ROW_INDICES[1]:
         row = table.rows[WATER_TDS_FORMULA_ROW_INDICES[1]]
         if len(row.cells) > 2:
@@ -877,6 +1099,7 @@ def _restore_water_tds_formula_description_layout(
             _reset_water_readings_cell_paragraph_layout(reading_cell)
             _set_cell_no_wrap(reading_cell)
             _set_cell(reading_cell, reading_text)
+            _set_cell_vertical_alignment(reading_cell, "center")
             from services.docx_layout import set_cell_paragraph_alignment
 
             set_cell_paragraph_alignment(reading_cell, WD_ALIGN_PARAGRAPH.CENTER)
@@ -999,6 +1222,211 @@ def _restore_water_tds_descriptions_in_doc(
         ref_table,
         reading_text=reading_text,
     )
+
+
+def _water_saved_number(inputs: dict, key: str) -> str:
+    """Format one saved water input. Empty when that input was not entered."""
+    bucket = primary_inputs(inputs or {})
+    raw = bucket.get(key)
+    if raw is None or not str(raw).strip():
+        raw = recalc_inputs(inputs or {}).get(key)
+    if raw is None or not str(raw).strip():
+        return ""
+    return _fmt_num(raw)
+
+
+def _rewrite_paragraph_tokens(paragraph, pairs: list[tuple[str, str]]) -> None:
+    """Substitute symbols in one paragraph and keep its bar, spacing, and indent."""
+    nodes = list(paragraph._element.iter(qn("w:t")))
+    if not nodes:
+        return
+    text = "".join(node.text or "" for node in nodes)
+    updated = text
+    for old, new in pairs:
+        if old and new:
+            updated = updated.replace(old, new)
+    if updated == text:
+        return
+    nodes[0].text = updated
+    if updated[:1] == " " or updated[-1:] == " ":
+        nodes[0].set(qn("xml:space"), "preserve")
+    for node in nodes[1:]:
+        node.text = ""
+
+
+def _replace_math_token(cell, old: str, new: str) -> None:
+    if not old or not new:
+        return
+    for node in cell._tc.iter(qn("m:t")):
+        raw = node.text or ""
+        if raw.strip() != old:
+            continue
+        leading = raw[: len(raw) - len(raw.lstrip(" "))]
+        trailing = raw[len(raw.rstrip(" ")) :]
+        node.text = f"{leading}{new}{trailing}"
+        if node.text[:1] == " " or node.text[-1:] == " ":
+            node.set(qn("xml:space"), "preserve")
+
+
+def _replace_lone_symbol(cell, symbol: str, value: str) -> None:
+    """Replace a denominator that is only that symbol, not letters inside a word."""
+    if not symbol or not value:
+        return
+    for paragraph in cell.paragraphs:
+        nodes = list(paragraph._element.iter(qn("w:t")))
+        if not nodes:
+            continue
+        text = "".join(node.text or "" for node in nodes)
+        if text.strip() != symbol:
+            continue
+        updated = text.replace(symbol, value, 1)
+        nodes[0].text = updated
+        if updated[:1] == " " or updated[-1:] == " ":
+            nodes[0].set(qn("xml:space"), "preserve")
+        for node in nodes[1:]:
+            node.text = ""
+
+
+def _substitute_formula_cell(cell, pairs: list[tuple[str, str]]) -> None:
+    for paragraph in cell.paragraphs:
+        _rewrite_paragraph_tokens(paragraph, pairs)
+
+
+def _formula_description_cell(row):
+    if len(row.cells) > 1 and row.cells[0]._tc is not row.cells[1]._tc:
+        return row.cells[1]
+    return row.cells[0]
+
+
+def _fill_water_formula_symbols(doc: Document, by_key: dict[str, TestResultRow]) -> None:
+    """Write saved numbers into the reference formula symbols. Leave the bars and the answer cell."""
+    def _row(table_index: int, row_index: int):
+        if table_index >= len(doc.tables):
+            return None
+        table = doc.tables[table_index]
+        if row_index >= len(table.rows):
+            return None
+        return table.rows[row_index]
+
+    tds = by_key.get("tds")
+    if tds is not None:
+        row = _row(WATER_REF_TABLE_TDS, WATER_TDS_FORMULA_ROW_INDICES[1])
+        if row is not None:
+            inputs = tds.inputs or {}
+            cell = _formula_description_cell(row)
+            w2 = _water_saved_number(inputs, "w2")
+            w1 = _water_saved_number(inputs, "w1")
+            if w2 and w1:
+                _replace_math_token(cell, "W2-W1", f"{w2}-{w1}")
+            _replace_math_token(cell, "W", _water_saved_number(inputs, "w"))
+
+    chlorides = by_key.get("chlorides")
+    if chlorides is not None:
+        inputs = chlorides.inputs or {}
+        v1 = _water_saved_number(inputs, "v1")
+        v2 = _water_saved_number(inputs, "v2")
+        n_value = _water_saved_number(inputs, "n")
+        volume = _water_saved_number(inputs, "v3")
+        for row_index in WATER_CHLORIDE_FORMULA_ROW_INDICES:
+            row = _row(WATER_REF_TABLE_CHLORIDES, row_index)
+            if row is None:
+                continue
+            cell = _formula_description_cell(row)
+            if v1 and v2:
+                _substitute_formula_cell(cell, [("(V1-V2)", f"({v1}-{v2})")])
+            if n_value:
+                _substitute_formula_cell(cell, [(" X N X ", f" X {n_value} X ")])
+            _replace_lone_symbol(cell, "V", volume)
+
+    def _ab_formula(test_key: str, table_index: int, row_indices: tuple[int, ...], factor_key: str) -> None:
+        res = by_key.get(test_key)
+        if res is None:
+            return
+        inputs = res.inputs or {}
+        a_value = _water_saved_number(inputs, "a")
+        factor = _water_saved_number(inputs, factor_key)
+        volume = _water_saved_number(inputs, "volume")
+        pairs: list[tuple[str, str]] = []
+        if a_value and factor:
+            pairs.append(("A X B", f"{a_value} X {factor}"))
+        if volume:
+            pairs.append(("ml of sample", volume))
+        if not pairs:
+            return
+        for row_index in row_indices:
+            row = _row(table_index, row_index)
+            if row is None:
+                continue
+            _substitute_formula_cell(_formula_description_cell(row), pairs)
+
+    _ab_formula("total_hardness", WATER_REF_TABLE_HARDNESS, (4, 5), "b")
+    _ab_formula("calcium_ca", WATER_REF_TABLE_CALCIUM, (4, 5), "b")
+
+    calcium_caco3 = by_key.get("calcium_caco3")
+    if calcium_caco3 is not None:
+        inputs = calcium_caco3.inputs or {}
+        reading = _water_saved_number(inputs, "a")
+        factor = _water_saved_number(inputs, "c")
+        volume = _water_saved_number(inputs, "volume")
+        for row_index in (6, 7):
+            row = _row(WATER_REF_TABLE_CALCIUM, row_index)
+            if row is None:
+                continue
+            pairs = []
+            if reading:
+                pairs.append(("(B.R)", f"({reading})"))
+            if factor:
+                pairs.append(("C×1000", f"{factor}×1000"))
+            if volume:
+                pairs.append(("ml of sample", volume))
+            if pairs:
+                _substitute_formula_cell(_formula_description_cell(row), pairs)
+
+    alkalinity = by_key.get("total_alkalinity")
+    if alkalinity is not None:
+        inputs = alkalinity.inputs or {}
+        a_value = _water_saved_number(inputs, "a")
+        n_value = _water_saved_number(inputs, "n")
+        volume = _water_saved_number(inputs, "v")
+        for row_index in (4, 5):
+            row = _row(WATER_REF_TABLE_ALKALINITY, row_index)
+            if row is None:
+                continue
+            cell = _formula_description_cell(row)
+            if a_value and n_value:
+                _substitute_formula_cell(cell, [("A X N", f"{a_value} X {n_value}")])
+            _replace_lone_symbol(cell, "V", volume)
+
+    magnesium = by_key.get("magnesium")
+    if magnesium is not None:
+        inputs = magnesium.inputs or {}
+        hardness = _water_saved_number(inputs, "total_hardness")
+        calcium = _water_saved_number(inputs, "calcium_caco3")
+        if not hardness:
+            prior = by_key.get("total_hardness")
+            hardness = (prior.result_value or "").strip() if prior is not None else ""
+        if not calcium:
+            prior = by_key.get("calcium_caco3")
+            calcium = (prior.result_value or "").strip() if prior is not None else ""
+        row = _row(WATER_REF_TABLE_MAGNESIUM, 1)
+        if row is not None and hardness and calcium:
+            for paragraph in _formula_description_cell(row).paragraphs:
+                nodes = list(paragraph._element.iter(qn("w:t")))
+                if not nodes:
+                    continue
+                text = "".join(node.text or "" for node in nodes)
+                updated = re.sub(
+                    r"\(Total Hardness as CaCO3\s*[–\-−]\s*Calcium hardness as CaCO3\)",
+                    f"({hardness} – {calcium})",
+                    text,
+                )
+                if updated == text:
+                    continue
+                nodes[0].text = updated
+                if updated[:1] == " " or updated[-1:] == " ":
+                    nodes[0].set(qn("xml:space"), "preserve")
+                for node in nodes[1:]:
+                    node.text = ""
 def _replace_table_row_from_reference(
     table: Table,
     row_idx: int,

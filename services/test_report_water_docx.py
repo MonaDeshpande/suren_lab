@@ -33,6 +33,7 @@ from services.document_templates import (
 from services.docx_layout import (
     combine_docx_bytes,
     finalize_docx_document,
+    insert_label_row_before,
     load_template,
     set_cell_text,
     set_paragraph_text,
@@ -115,6 +116,8 @@ class WaterReportFillOptions:
     sampling_done_by: str = BLANK_FIELD
     sample_appearance: str = ""
     testing_conducted_at: str = DEFAULT_TESTING_CONDUCTED_AT
+    tests_processed: str = ""
+    customer_request: str = ""
     test_performance_date: str = ""
     limit_overrides: dict[str, WaterReportLimits] = field(default_factory=dict)
     generated_by: str = ""
@@ -825,6 +828,7 @@ _CUSTOMER_LABELS = {
     "sample drawn by": "sample_drawn_by",
     "condition of sample": "condition",
     "test performance date": "performance_date",
+    "tests processed": "tests_processed",
     "sample appearance": "appearance",
     "sample quantity": "quantity",
     "date of sampling": "date_of_sampling",
@@ -1017,21 +1021,19 @@ def _pin_report_no_on_date_line(paragraph, doc: Document) -> None:
 
 
 def _sample_drawn_by(sample: SampleRecord) -> str:
-    """Person who drew the sample, or Lab / Client from Sampling Done by Laboratory."""
-    named = (getattr(sample, "sample_drawn_by", "") or "").strip()
-    if named:
-        return named
-    if sample.sampling_by_lab is True:
-        return "Lab"
-    if sample.sampling_by_lab is False:
-        return "Client"
-    return "Not Specified"
+    """Reception Sample Drawn By choice."""
+    from services.sampling_labels import report_sample_drawn_by
+
+    return report_sample_drawn_by(
+        getattr(sample, "sample_drawn_by", ""),
+        sample.sampling_by_lab,
+    )
 
 
 def _sampling_done_by_lab(sample: SampleRecord) -> str:
-    if sample.sampling_by_lab is True:
-        return "Yes"
-    return "No"
+    from services.sampling_labels import report_sampling_done_by
+
+    return report_sampling_done_by(sample.sampling_by_lab)
 
 
 def _strip_yellow_highlights(doc: Document) -> None:
@@ -1166,6 +1168,11 @@ def _customer_field_values(
     appearance = opts.sample_appearance or (header.appearance_text or "").strip()
     perf_date = opts.test_performance_date or _fmt_date(header.date_of_analysis)
     testing_at = opts.testing_conducted_at or DEFAULT_TESTING_CONDUCTED_AT
+    from services.test_report_pdf import _default_tests_processed
+
+    tests_processed = (opts.tests_processed or "").strip() or _default_tests_processed(
+        sample, is_water=True
+    )
     return {
         "name_address": ", ".join(part for part in name_addr_parts if part),
         "customer_sample_id": customer_sample_id,
@@ -1199,6 +1206,7 @@ def _customer_field_values(
             blank=BLANK_FIELD,
         ),
         "testing_at": testing_at,
+        "tests_processed": tests_processed,
     }
 
 
@@ -1237,6 +1245,12 @@ def _fill_blank_customer_table(
     opts: WaterReportFillOptions,
 ) -> None:
     values = _customer_field_values(sample, header, opts)
+    insert_label_row_before(
+        table,
+        "Sample Appearance",
+        "Tests processed",
+        values.get("tests_processed") or "",
+    )
     donor = _table_donor_run_properties(table)
     for row in table.rows:
         cells = _distinct_cells(row)
